@@ -389,7 +389,7 @@ $("voice-btn").onclick = async () => {
   const st = $("composer-status");
   if (state.recorder && state.recorder.state === "recording") {
     state.recorder.stop();
-    $("voice-btn").textContent = "Mic";
+    $("voice-btn").classList.remove("text-rose-400", "border-rose-500");
     return;
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -414,8 +414,8 @@ $("voice-btn").onclick = async () => {
     }
   };
   state.recorder.start();
-  $("voice-btn").textContent = "Stop";
-  st.textContent = "Recording voice note... click Stop when done.";
+  $("voice-btn").classList.add("text-rose-400", "border-rose-500");
+  st.textContent = "Recording voice note... tap mic again to stop.";
   st.classList.remove("hidden");
 };
 
