@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nikolinus Chat — Sovereign Loosely-Coupled Messenger</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            surface: '#0b0f17',
+            panel: '#121826',
+            elevated: '#192235',
+            accent: '#6366f1'
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-surface text-slate-100 antialiased min-h-screen flex flex-col">
+
+  <!-- Auth Screen -->
+  <main id="auth-view" class="hidden flex-1 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-panel border border-slate-800 rounded-2xl shadow-2xl p-6 space-y-5">
+      <div class="flex items-center justify-between">
+        <div>
+          <h1 class="text-xl font-bold tracking-tight text-white">Nikolinus Chat</h1>
+          <p class="text-xs text-slate-400 mt-0.5">Sovereign &middot; Loosely Coupled &middot; Real-time</p>
+        </div>
+        <button id="open-server-btn-auth" type="button" class="text-xs px-2.5 py-1.5 rounded-lg bg-elevated border border-slate-700 text-slate-300 hover:text-white hover:border-indigo-500 transition">
+          Server
+        </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-1 bg-surface p-1 rounded-xl border border-slate-800">
+        <button id="tab-signin" type="button" class="py-2 text-sm font-medium rounded-lg bg-indigo-600 text-white transition">Sign In</button>
+        <button id="tab-signup" type="button" class="py-2 text-sm font-medium rounded-lg text-slate-400 hover:text-white transition">Sign Up</button>
+      </div>
+
+      <form id="auth-form" class="space-y-3.5">
+        <div id="signup-extra" class="hidden space-y-3.5">
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1">Username</label>
+            <div class="relative">
+              <span class="absolute left-3 top-2.5 text-slate-500 text-sm">@</span>
+              <input id="auth-username" type="text" placeholder="soham_dev" pattern="[a-z0-9_]{3,24}"
+                class="w-full pl-7 pr-3 py-2 bg-surface border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500" />
+            </div>
+            <p class="text-[11px] text-slate-500 mt-1">3–24 lowercase letters, numbers, or underscores</p>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1">Display Name</label>
+            <input id="auth-displayname" type="text" placeholder="Soham"
+              class="w-full px-3 py-2 bg-surface border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1">Email</label>
+          <input id="auth-email" type="email" required placeholder="you@example.com"
+            class="w-full px-3 py-2 bg-surface border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1">Password</label>
+          <input id="auth-password" type="password" required minlength="8" placeholder="••••••••"
+            class="w-full px-3 py-2 bg-surface border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+
+        <p id="auth-error" class="hidden text-xs text-rose-400 bg-rose-950/50 border border-rose-900 rounded-lg px-3 py-2"></p>
+
+        <button id="auth-submit" type="submit"
+          class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 font-medium text-sm text-white transition disabled:opacity-50">
+          Sign In
+        </button>
+      </form>
+    </div>
+  </main>
+
+  <!-- Username Claim Modal (for existing Auth users without a profile) -->
+  <div id="username-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <form id="username-form" class="w-full max-w-sm bg-panel border border-slate-800 rounded-2xl p-6 space-y-4">
+      <h2 class="text-lg font-semibold text-white">Choose your @username</h2>
+      <p class="text-xs text-slate-400">Other users find and message you using your unique handle.</p>
+      <div class="relative">
+        <span class="absolute left-3 top-2.5 text-slate-500 text-sm">@</span>
+        <input id="claim-username" type="text" required pattern="[a-z0-9_]{3,24}" placeholder="your_handle"
+          class="w-full pl-7 pr-3 py-2 bg-surface border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500" />
+      </div>
+      <input id="claim-displayname" type="text" placeholder="Display Name (optional)"
+        class="w-full px-3 py-2 bg-surface border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500" />
+      <p id="claim-error" class="hidden text-xs text-rose-400"></p>
+      <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white">Save Handle</button>
+    </form>
+  </div>
+
+  <!-- Server Connection Modal -->
+  <div id="server-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <form id="server-form" class="w-full max-w-md bg-panel border border-slate-800 rounded-2xl p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-semibold text-white">Server Connection (Loose Coupling)</h2>
+        <button id="close-server-modal" type="button" class="text-slate-400 hover:text-white text-sm">&times;</button>
+      </div>
+      <p class="text-xs text-slate-400">Point this client at any Nikolinus + Media gateway URL without changing code.</p>
+      <input id="server-base-input" type="url" required
+        class="w-full px-3 py-2 bg-surface border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500" />
+      <div class="flex justify-end gap-2">
+        <button type="button" id="reset-server-btn" class="px-3 py-2 text-xs rounded-xl bg-elevated text-slate-300 hover:text-white">Reset Default</button>
+        <button type="submit" class="px-4 py-2 text-xs font-medium rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white">Save &amp; Reconnect</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Chat Workspace -->
+  <div id="chat-view" class="hidden flex-1 flex h-screen overflow-hidden">
+    <!-- Sidebar -->
+    <aside class="w-80 bg-panel border-r border-slate-800 flex flex-col shrink-0">
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+        <div class="min-w-0">
+          <div id="me-display" class="font-semibold text-sm text-white truncate">Loading...</div>
+          <div id="me-handle" class="text-xs text-indigo-400 truncate">@...</div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="open-server-btn-chat" type="button" title="Server Settings"
+            class="px-2 py-1.5 text-xs rounded-lg bg-elevated border border-slate-700 text-slate-300 hover:text-white">API</button>
+          <button id="signout-btn" type="button"
+            class="px-2.5 py-1.5 text-xs rounded-lg bg-elevated border border-slate-700 text-slate-300 hover:text-rose-400">Out</button>
+        </div>
+      </div>
+
+      <!-- Username Discovery -->
+      <div class="p-3 border-b border-slate-800 space-y-2">
+        <div class="flex gap-1.5">
+          <input id="user-search-input" type="text" placeholder="Find @username..."
+            class="flex-1 px-3 py-1.5 bg-surface border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500" />
+          <button id="user-search-btn" type="button"
+            class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white">Find</button>
+        </div>
+        <div id="user-search-results" class="hidden space-y-1 max-h-40 overflow-y-auto"></div>
+      </div>
+
+      <!-- Conversations List -->
+      <div class="px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Conversations</div>
+      <div id="chat-list" class="flex-1 overflow-y-auto px-2 space-y-1 pb-3"></div>
+    </aside>
+
+    <!-- Active Thread -->
+    <section class="flex-1 flex flex-col bg-surface min-w-0">
+      <header id="thread-header" class="h-14 px-5 border-b border-slate-800 bg-panel/60 flex items-center justify-between shrink-0">
+        <div>
+          <div id="peer-name" class="text-sm font-semibold text-white">Select a conversation</div>
+          <div id="peer-handle" class="text-xs text-slate-400">Search a @username on the left to start chatting</div>
+        </div>
+        <span id="connection-badge" class="text-[11px] px-2.5 py-1 rounded-full bg-emerald-950/60 border border-emerald-800 text-emerald-300">Connected</span>
+      </header>
+
+      <div id="messages-box" class="flex-1 overflow-y-auto p-5 space-y-3">
+        <div class="h-full flex items-center justify-center text-sm text-slate-500">
+          Pick a chat or search a @username to begin.
+        </div>
+      </div>
+
+      <!-- Composer -->
+      <footer id="composer-bar" class="hidden p-3 border-t border-slate-800 bg-panel/70">
+        <div id="composer-status" class="hidden text-xs text-indigo-300 mb-2 px-1"></div>
+        <form id="message-form" class="flex items-center gap-2">
+          <input id="file-input" type="file" class="hidden" />
+          <button id="attach-btn" type="button" title="Send image or file"
+            class="px-3 py-2 rounded-xl bg-elevated border border-slate-700 text-xs text-slate-300 hover:text-white">File</button>
+          <button id="voice-btn" type="button" title="Record voice note + Whisper STT"
+            class="px-3 py-2 rounded-xl bg-elevated border border-slate-700 text-xs text-slate-300 hover:text-white">Mic</button>
+          <button id="media-link-btn" type="button" title="Share media URL via Phone Media Processor"
+            class="px-3 py-2 rounded-xl bg-elevated border border-slate-700 text-xs text-slate-300 hover:text-white">Media</button>
+          <input id="message-input" type="text" placeholder="Type a message..."
+            class="flex-1 px-3.5 py-2 bg-surface border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:border-indigo-500" />
+          <button type="submit"
+            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white">Send</button>
+        </form>
+      </footer>
+    </section>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
