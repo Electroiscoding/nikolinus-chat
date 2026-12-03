@@ -1,4 +1,3 @@
-import { getServerBase, setServerBase } from "./config.js";
 import { getMe, signIn, signOut, signUp } from "./services/auth.js";
 import { addDoc, getDoc, patchDoc, putDoc, queryDocs, watchQuery } from "./services/db.js";
 import { getSession } from "./services/http.js";
@@ -16,6 +15,7 @@ const state = {
   stopMessagesWatch: null,
   recorder: null,
   audioChunks: [],
+  profilesCache: null,
 };
 
 const normalizeUsername = (raw) => raw.trim().toLowerCase().replace(/^@/, "");
@@ -154,6 +154,9 @@ async function startOrOpenDm(targetProfile) {
 
 function openChat(chat) {
   state.activeChat = chat;
+  $("sidebar-pane").classList.add("hidden", "md:flex");
+  $("thread-pane").classList.remove("hidden");
+  $("thread-pane").classList.add("flex");
   const peer = peerInfo(chat);
   $("peer-name").textContent = peer.displayName || peer.username;
   $("peer-handle").textContent = `@${peer.username}`;
@@ -308,45 +311,37 @@ $("username-form").onsubmit = async (e) => {
   }
 };
 
+$("mobile-back-btn").onclick = () => {
+  $("thread-pane").classList.add("hidden");
+  $("thread-pane").classList.remove("flex");
+  $("sidebar-pane").classList.remove("hidden");
+};
+
 $("signout-btn").onclick = async () => {
   await signOut();
   showAuth();
 };
 
-const openServerModal = () => {
-  $("server-base-input").value = getServerBase();
-  $("server-modal").classList.remove("hidden");
-};
-$("open-server-btn-auth").onclick = openServerModal;
-$("open-server-btn-chat").onclick = openServerModal;
-$("close-server-modal").onclick = () => $("server-modal").classList.add("hidden");
-$("reset-server-btn").onclick = () => {
-  localStorage.removeItem("nikolinus_chat_server_base");
-  $("server-base-input").value = getServerBase();
-};
-$("server-form").onsubmit = (e) => {
-  e.preventDefault();
-  setServerBase($("server-base-input").value);
-  $("server-modal").classList.add("hidden");
-  loadSessionAndBoot();
-};
-
-$("user-search-btn").onclick = async () => {
+async function updateUserSuggestions(showAllWhenEmpty = false) {
   const q = normalizeUsername($("user-search-input").value);
   const resBox = $("user-search-results");
   resBox.innerHTML = "";
-  if (!q) {
+  if (!q && !showAllWhenEmpty) {
     resBox.classList.add("hidden");
     return;
   }
-  const all = await queryDocs({ collection: "profiles", limit: 50 });
-  const matches = all.filter((p) => p.id !== state.user.id && (p.username?.includes(q) || p.displayName?.toLowerCase().includes(q)));
+  if (!state.profilesCache) {
+    state.profilesCache = await queryDocs({ collection: "profiles", limit: 100 });
+  }
+  const matches = state.profilesCache.filter(
+    (p) => p.id !== state.user.id && (!q || p.username?.includes(q) || p.displayName?.toLowerCase().includes(q))
+  );
   resBox.classList.remove("hidden");
   if (!matches.length) {
     resBox.innerHTML = `<p class="text-xs text-slate-500 px-2 py-1">No users found for @${escapeHtml(q)}</p>`;
     return;
   }
-  for (const p of matches) {
+  for (const p of matches.slice(0, 12)) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "w-full text-left px-2.5 py-1.5 rounded-lg bg-surface hover:bg-elevated text-xs flex justify-between items-center";
@@ -354,7 +349,13 @@ $("user-search-btn").onclick = async () => {
     b.onclick = () => startOrOpenDm(p);
     resBox.appendChild(b);
   }
+}
+
+$("user-search-input").onfocus = async () => {
+  state.profilesCache = await queryDocs({ collection: "profiles", limit: 100 });
+  updateUserSuggestions(true);
 };
+$("user-search-input").oninput = () => updateUserSuggestions(true);
 
 $("message-form").onsubmit = async (e) => {
   e.preventDefault();

@@ -31,9 +31,6 @@
           <h1 class="text-xl font-bold tracking-tight text-white">Nikolinus Chat</h1>
           <p class="text-xs text-slate-400 mt-0.5">Sovereign &middot; Loosely Coupled &middot; Real-time</p>
         </div>
-        <button id="open-server-btn-auth" type="button" class="text-xs px-2.5 py-1.5 rounded-lg bg-elevated border border-slate-700 text-slate-300 hover:text-white hover:border-indigo-500 transition">
-          Server
-        </button>
       </div>
 
       <div class="grid grid-cols-2 gap-1 bg-surface p-1 rounded-xl border border-slate-800">
@@ -118,29 +115,23 @@
   <!-- Chat Workspace -->
   <div id="chat-view" class="hidden flex-1 flex h-screen overflow-hidden">
     <!-- Sidebar -->
-    <aside class="w-80 bg-panel border-r border-slate-800 flex flex-col shrink-0">
+    <aside id="sidebar-pane" class="w-full md:w-80 bg-panel border-r border-slate-800 flex flex-col shrink-0">
       <div class="p-4 border-b border-slate-800 flex items-center justify-between">
         <div class="min-w-0">
           <div id="me-display" class="font-semibold text-sm text-white truncate">Loading...</div>
           <div id="me-handle" class="text-xs text-indigo-400 truncate">@...</div>
         </div>
         <div class="flex items-center gap-1.5">
-          <button id="open-server-btn-chat" type="button" title="Server Settings"
-            class="px-2 py-1.5 text-xs rounded-lg bg-elevated border border-slate-700 text-slate-300 hover:text-white">API</button>
           <button id="signout-btn" type="button"
-            class="px-2.5 py-1.5 text-xs rounded-lg bg-elevated border border-slate-700 text-slate-300 hover:text-rose-400">Out</button>
+            class="px-2.5 py-1.5 text-xs rounded-lg bg-elevated border border-slate-700 text-slate-300 hover:text-rose-400">Sign Out</button>
         </div>
       </div>
 
       <!-- Username Discovery -->
       <div class="p-3 border-b border-slate-800 space-y-2">
-        <div class="flex gap-1.5">
-          <input id="user-search-input" type="text" placeholder="Find @username..."
-            class="flex-1 px-3 py-1.5 bg-surface border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500" />
-          <button id="user-search-btn" type="button"
-            class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white">Find</button>
-        </div>
-        <div id="user-search-results" class="hidden space-y-1 max-h-40 overflow-y-auto"></div>
+        <input id="user-search-input" type="text" autocomplete="off" placeholder="Type @username to find people..."
+          class="w-full px-3 py-2 bg-surface border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500" />
+        <div id="user-search-results" class="hidden space-y-1 max-h-48 overflow-y-auto"></div>
       </div>
 
       <!-- Conversations List -->
@@ -149,13 +140,16 @@
     </aside>
 
     <!-- Active Thread -->
-    <section class="flex-1 flex flex-col bg-surface min-w-0">
-      <header id="thread-header" class="h-14 px-5 border-b border-slate-800 bg-panel/60 flex items-center justify-between shrink-0">
-        <div>
-          <div id="peer-name" class="text-sm font-semibold text-white">Select a conversation</div>
-          <div id="peer-handle" class="text-xs text-slate-400">Search a @username on the left to start chatting</div>
+    <section id="thread-pane" class="hidden md:flex flex-1 flex-col bg-surface min-w-0">
+      <header id="thread-header" class="h-14 px-4 md:px-5 border-b border-slate-800 bg-panel/60 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <button id="mobile-back-btn" type="button" class="md:hidden px-2 py-1 rounded-lg bg-elevated border border-slate-700 text-xs text-slate-200">&larr;</button>
+          <div class="min-w-0">
+            <div id="peer-name" class="text-sm font-semibold text-white truncate">Select a conversation</div>
+            <div id="peer-handle" class="text-xs text-slate-400 truncate">Search a @username on the left to start chatting</div>
+          </div>
         </div>
-        <span id="connection-badge" class="text-[11px] px-2.5 py-1 rounded-full bg-emerald-950/60 border border-emerald-800 text-emerald-300">Connected</span>
+        <span id="connection-badge" class="text-[11px] px-2.5 py-1 rounded-full bg-emerald-950/60 border border-emerald-800 text-emerald-300 shrink-0">Connected</span>
       </header>
 
       <div id="messages-box" class="flex-1 overflow-y-auto p-5 space-y-3">
