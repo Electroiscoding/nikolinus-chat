@@ -98,7 +98,7 @@ function peerInfo(chat) {
 function startChatsWatcher() {
   state.stopChatsWatch?.();
   state.stopChatsWatch = watchQuery(
-    { collection: "chats", where: [["members", "array-contains", state.user.id]], orderBy: ["updated_at", "desc"] },
+    { collection: "chats", where: [["members", "array-contains", state.user.id]], orderBy: [["updated_at", "desc"]] },
     renderChatList,
     () => {
       $("connection-badge").textContent = "Reconnecting...";
@@ -166,7 +166,7 @@ function openChat(chat) {
 
   state.stopMessagesWatch?.();
   state.stopMessagesWatch = watchQuery(
-    { collection: `chats/${chat.id}/messages`, orderBy: ["created_at", "asc"], limitToLast: 100 },
+    { collection: `chats/${chat.id}/messages`, orderBy: [["created_at", "asc"]], limit: 100, limitToLast: true },
     renderMessages
   );
 }

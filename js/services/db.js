@@ -44,7 +44,7 @@ export function watchQuery(q, onDocs, onError) {
   const emit = () => {
     const list = Array.from(docs.values());
     if (q.orderBy?.[0]) {
-      const [field, dir = "asc"] = q.orderBy;
+      const [field, dir = "asc"] = q.orderBy[0];
       list.sort((a, b) => {
         const av = a[field] ?? "";
         const bv = b[field] ?? "";
