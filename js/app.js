@@ -390,8 +390,10 @@ $("file-input").onchange = async (e) => {
     await uploadObject(path, file, file.type);
     const type = file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "audio" : "file";
     await sendMessage({ type, storagePath: path, fileName: file.name, mimeType: file.type, text: "" });
-  } finally {
     st.classList.add("hidden");
+  } catch (err) {
+    st.textContent = `Upload failed: ${err.message}`;
+  } finally {
     e.target.value = "";
   }
 };

@@ -3,7 +3,7 @@ import { apiFetch } from "./http.js";
 
 export async function uploadObject(path, fileOrBlob, contentType) {
   const res = await apiFetch(`${getEndpoints().storage}/object/${path}`, {
-    method: "PUT",
+    method: "POST",
     headers: { "content-type": contentType || fileOrBlob.type || "application/octet-stream" },
     body: fileOrBlob,
   });
