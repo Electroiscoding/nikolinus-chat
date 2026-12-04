@@ -56,12 +56,22 @@ export function watchQuery(q, onDocs, onError) {
 
   (async () => {
     while (!controller.signal.aborted) {
+      let watchdog = null;
+      const reqAbort = new AbortController();
+      const onParentAbort = () => reqAbort.abort();
+      controller.signal.addEventListener("abort", onParentAbort, { once: true });
+      const resetWatchdog = () => {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => reqAbort.abort(), 25000);
+      };
+
       try {
+        resetWatchdog();
         const res = await apiFetch(`${getEndpoints().db}/watch`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(q),
-          signal: controller.signal,
+          signal: reqAbort.signal,
         });
         if (!res.ok || !res.body) throw new Error(`Watch HTTP ${res.status}`);
 
@@ -74,6 +84,7 @@ export function watchQuery(q, onDocs, onError) {
         while (!controller.signal.aborted) {
           const { value, done } = await reader.read();
           if (done) break;
+          resetWatchdog();
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split(/\r?\n/);
           buffer = lines.pop() ?? "";
@@ -107,6 +118,9 @@ export function watchQuery(q, onDocs, onError) {
         if (controller.signal.aborted) return;
         onError?.(err);
         await new Promise((r) => setTimeout(r, 2000));
+      } finally {
+        clearTimeout(watchdog);
+        controller.signal.removeEventListener("abort", onParentAbort);
       }
     }
   })();

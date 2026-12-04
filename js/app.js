@@ -359,10 +359,22 @@ $("user-search-input").oninput = () => updateUserSuggestions(true);
 
 $("message-form").onsubmit = async (e) => {
   e.preventDefault();
-  const text = $("message-input").value.trim();
+  const input = $("message-input");
+  const text = input.value.trim();
   if (!text) return;
-  $("message-input").value = "";
-  await sendMessage({ type: "text", text });
+  const st = $("composer-status");
+  input.disabled = true;
+  try {
+    await sendMessage({ type: "text", text });
+    input.value = "";
+    st.classList.add("hidden");
+  } catch (err) {
+    st.textContent = `Send failed: ${err.message}`;
+    st.classList.remove("hidden");
+  } finally {
+    input.disabled = false;
+    input.focus();
+  }
 };
 
 $("attach-btn").onclick = () => $("file-input").click();
