@@ -84,6 +84,8 @@ function enterWorkspace() {
   showChat();
   $("me-display").textContent = state.profile.displayName || state.profile.username;
   $("me-handle").textContent = `@${state.profile.username}`;
+  const av = $("me-avatar");
+  if (av) av.textContent = (state.profile.displayName || state.profile.username || "?")[0].toUpperCase();
   startChatsWatcher();
 }
 
@@ -183,8 +185,8 @@ async function renderMessages(messages) {
     row.className = `flex ${mine ? "justify-end" : "justify-start"}`;
 
     const bubble = document.createElement("div");
-    bubble.className = `max-w-lg rounded-2xl px-4 py-2.5 text-sm space-y-1.5 ${
-      mine ? "bg-indigo-600 text-white" : "bg-panel border border-slate-800 text-slate-100"
+    bubble.className = `max-w-[82%] sm:max-w-lg rounded-2xl px-3.5 py-2.5 text-sm space-y-1.5 shadow-sm ${
+      mine ? "bg-indigo-600 text-white rounded-br-sm" : "bg-panel border border-slate-800/90 text-slate-100 rounded-bl-sm"
     }`;
 
     const meta = document.createElement("div");
@@ -232,16 +234,18 @@ async function renderMessages(messages) {
 
       const ttsBtn = document.createElement("button");
       ttsBtn.type = "button";
-      ttsBtn.className = `text-[11px] underline opacity-75 hover:opacity-100`;
-      ttsBtn.textContent = "Listen (TTS)";
+      ttsBtn.title = "Listen (TTS)";
+      ttsBtn.className = `inline-flex items-center gap-1 text-[11px] opacity-70 hover:opacity-100 transition`;
+      ttsBtn.innerHTML = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07"/></svg>`;
       ttsBtn.onclick = async () => {
-        ttsBtn.textContent = "Synthesizing...";
+        ttsBtn.classList.add("animate-pulse");
         try {
           const url = await synthesizeSpeech(m.text);
           new Audio(url).play();
-          ttsBtn.textContent = "Playing";
         } catch {
-          ttsBtn.textContent = "TTS Failed";
+          ttsBtn.classList.add("text-rose-400");
+        } finally {
+          ttsBtn.classList.remove("animate-pulse");
         }
       };
       bubble.appendChild(ttsBtn);

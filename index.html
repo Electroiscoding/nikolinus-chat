@@ -115,22 +115,28 @@
   <!-- Chat Workspace -->
   <div id="chat-view" class="hidden flex-1 flex h-screen overflow-hidden">
     <!-- Sidebar -->
-    <aside id="sidebar-pane" class="w-full md:w-80 bg-panel border-r border-slate-800 flex flex-col shrink-0">
-      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
-        <div class="min-w-0">
-          <div id="me-display" class="font-semibold text-sm text-white truncate">Loading...</div>
-          <div id="me-handle" class="text-xs text-indigo-400 truncate">@...</div>
+    <aside id="sidebar-pane" class="w-full md:w-80 bg-panel border-r border-slate-800/80 flex flex-col shrink-0">
+      <div class="p-4 border-b border-slate-800/80 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div id="me-avatar" class="w-9 h-9 rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center text-sm font-bold text-white shrink-0">?</div>
+          <div class="min-w-0">
+            <div id="me-display" class="font-semibold text-sm text-white truncate">Loading...</div>
+            <div id="me-handle" class="text-xs text-indigo-400 truncate">@...</div>
+          </div>
         </div>
-        <div class="flex items-center gap-1.5">
-          <button id="signout-btn" type="button"
-            class="px-2.5 py-1.5 text-xs rounded-lg bg-elevated border border-slate-700 text-slate-300 hover:text-rose-400">Sign Out</button>
-        </div>
+        <button id="signout-btn" type="button" title="Sign Out" aria-label="Sign Out"
+          class="p-2 rounded-xl bg-elevated/80 border border-slate-700/80 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 transition shrink-0">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
+        </button>
       </div>
 
       <!-- Username Discovery -->
-      <div class="p-3 border-b border-slate-800 space-y-2">
-        <input id="user-search-input" type="text" autocomplete="off" placeholder="Type @username to find people..."
-          class="w-full px-3 py-2 bg-surface border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500" />
+      <div class="p-3 border-b border-slate-800/80 space-y-2">
+        <div class="relative">
+          <svg class="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path stroke-linecap="round" d="M21 21l-4.35-4.35"/></svg>
+          <input id="user-search-input" type="text" autocomplete="off" placeholder="Search @username..."
+            class="w-full pl-8 pr-3 py-2 bg-surface/90 border border-slate-700/80 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition" />
+        </div>
         <div id="user-search-results" class="hidden space-y-1 max-h-48 overflow-y-auto"></div>
       </div>
 
