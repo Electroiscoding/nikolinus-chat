@@ -198,6 +198,7 @@ async function renderMessages(messages) {
       const img = document.createElement("img");
       img.className = "rounded-xl max-h-64 object-cover bg-surface";
       img.alt = m.fileName || "image";
+      img.onload = () => (box.scrollTop = box.scrollHeight);
       fetchObjectBlobUrl(m.storagePath).then((u) => (img.src = u)).catch(() => {});
       bubble.appendChild(img);
     } else if (m.type === "audio" && m.storagePath) {
@@ -254,7 +255,7 @@ async function renderMessages(messages) {
     row.appendChild(bubble);
     box.appendChild(row);
   }
-  box.scrollTop = box.scrollHeight;
+  requestAnimationFrame(() => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
 }
 
 async function sendMessage(payload) {
