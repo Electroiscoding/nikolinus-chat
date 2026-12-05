@@ -166,7 +166,7 @@ function openChat(chat) {
 
   state.stopMessagesWatch?.();
   state.stopMessagesWatch = watchQuery(
-    { collection: `chats/${chat.id}/messages`, orderBy: [["created_at", "asc"]], limit: 100, limitToLast: true },
+    { collection: `chats/${chat.id}/messages`, orderBy: [["created_at", "asc"]] },
     renderMessages
   );
 }
