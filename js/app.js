@@ -185,21 +185,18 @@ async function loadOlderMessages() {
   if (!state.activeChat) return;
   const all = [...state.olderMessages, ...state.latestMessages];
   if (!all.length) return;
-  const oldest = all[0];
-  const older = await queryDocs({
+  const batch = await queryDocs({
     collection: `chats/${state.activeChat.id}/messages`,
-    orderBy: [["created_at", "asc"]],
-    endBefore: [oldest.created_at],
+    orderBy: [["created_at", "desc"]],
     limit: 50,
-    limitToLast: true,
+    offset: all.length,
   });
+  const older = batch.reverse();
   state.hasMoreOlder = older.length >= 50;
   if (older.length) {
     state.olderMessages = [...older, ...state.olderMessages];
-    renderMessages(true);
-  } else {
-    renderMessages(true);
   }
+  renderMessages(true);
 }
 
 async function renderMessages(preserveScroll = false) {
