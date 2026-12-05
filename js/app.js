@@ -175,7 +175,7 @@ function openChat(chat) {
     { collection: `chats/${chat.id}/messages`, orderBy: [["created_at", "asc"]], limit: 50, limitToLast: true },
     (docs) => {
       state.latestMessages = docs;
-      if (docs.length >= 50 && state.olderMessages.length === 0) state.hasMoreOlder = true;
+      if (docs.length > 0 && state.olderMessages.length === 0) state.hasMoreOlder = true;
       renderMessages();
     }
   );
@@ -223,7 +223,12 @@ async function renderMessages(preserveScroll = false) {
     btn.onclick = async () => {
       btn.disabled = true;
       btn.textContent = "Loading...";
-      await loadOlderMessages();
+      try {
+        await loadOlderMessages();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = `Retry (${err.message})`;
+      }
     };
     wrap.appendChild(btn);
     box.appendChild(wrap);
