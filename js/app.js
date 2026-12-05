@@ -16,6 +16,9 @@ const state = {
   recorder: null,
   audioChunks: [],
   profilesCache: null,
+  olderMessages: [],
+  latestMessages: [],
+  hasMoreOlder: false,
 };
 
 const normalizeUsername = (raw) => raw.trim().toLowerCase().replace(/^@/, "");
@@ -156,6 +159,9 @@ async function startOrOpenDm(targetProfile) {
 
 function openChat(chat) {
   state.activeChat = chat;
+  state.olderMessages = [];
+  state.latestMessages = [];
+  state.hasMoreOlder = false;
   $("sidebar-pane").classList.add("hidden", "md:flex");
   $("thread-pane").classList.remove("hidden");
   $("thread-pane").classList.add("flex");
@@ -166,17 +172,61 @@ function openChat(chat) {
 
   state.stopMessagesWatch?.();
   state.stopMessagesWatch = watchQuery(
-    { collection: `chats/${chat.id}/messages`, orderBy: [["created_at", "asc"]] },
-    renderMessages
+    { collection: `chats/${chat.id}/messages`, orderBy: [["created_at", "asc"]], limit: 50, limitToLast: true },
+    (docs) => {
+      state.latestMessages = docs;
+      if (docs.length >= 50 && state.olderMessages.length === 0) state.hasMoreOlder = true;
+      renderMessages();
+    }
   );
 }
 
-async function renderMessages(messages) {
+async function loadOlderMessages() {
+  if (!state.activeChat) return;
+  const all = [...state.olderMessages, ...state.latestMessages];
+  if (!all.length) return;
+  const oldest = all[0];
+  const older = await queryDocs({
+    collection: `chats/${state.activeChat.id}/messages`,
+    orderBy: [["created_at", "asc"]],
+    endBefore: [oldest.created_at],
+    limit: 50,
+    limitToLast: true,
+  });
+  state.hasMoreOlder = older.length >= 50;
+  if (older.length) {
+    state.olderMessages = [...older, ...state.olderMessages];
+    renderMessages(true);
+  } else {
+    renderMessages(true);
+  }
+}
+
+async function renderMessages(preserveScroll = false) {
   const box = $("messages-box");
+  const prevHeight = box.scrollHeight;
+  const seen = new Set();
+  const messages = [...state.olderMessages, ...state.latestMessages].filter((m) => !seen.has(m.id) && seen.add(m.id));
   box.innerHTML = "";
   if (!messages.length) {
     box.innerHTML = `<div class="h-full flex items-center justify-center text-sm text-slate-500">Say hello to start the conversation.</div>`;
     return;
+  }
+
+  if (state.hasMoreOlder) {
+    const wrap = document.createElement("div");
+    wrap.className = "flex justify-center pb-2";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "px-3 py-1.5 rounded-xl bg-panel border border-slate-700/80 text-xs text-slate-300 hover:text-white hover:border-indigo-500 transition";
+    btn.textContent = "Load older messages";
+    btn.onclick = async () => {
+      btn.disabled = true;
+      btn.textContent = "Loading...";
+      await loadOlderMessages();
+    };
+    wrap.appendChild(btn);
+    box.appendChild(wrap);
   }
 
   for (const m of messages) {
@@ -255,7 +305,11 @@ async function renderMessages(messages) {
     row.appendChild(bubble);
     box.appendChild(row);
   }
-  requestAnimationFrame(() => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
+  if (preserveScroll) {
+    box.scrollTop = box.scrollHeight - prevHeight;
+  } else {
+    requestAnimationFrame(() => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
+  }
 }
 
 async function sendMessage(payload) {
