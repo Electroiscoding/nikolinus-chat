@@ -1,5 +1,5 @@
 import { getMe, signIn, signOut, signUp } from "./services/auth.js";
-import { addDoc, getDoc, patchDoc, putDoc, queryDocs, watchQuery } from "./services/db.js";
+import { addDoc, getDoc, patchDoc, presenceClear, presenceSet, presenceWatch, putDoc, queryDocs, watchQuery } from "./services/db.js";
 import { getSession } from "./services/http.js";
 import { extractMediaInfo, getMediaStreamUrl, synthesizeSpeech, transcribeAudio } from "./services/media.js";
 import { fetchObjectBlobUrl, uploadObject } from "./services/storage.js";
@@ -13,6 +13,13 @@ const state = {
   activeChat: null,
   stopChatsWatch: null,
   stopMessagesWatch: null,
+  stopTypingWatch: null,
+  stopOnlineWatch: null,
+  onlineTimer: null,
+  onlineMembers: {},
+  chats: [],
+  typingTimer: null,
+  lastTypingSentAt: 0,
   recorder: null,
   audioChunks: [],
   profilesCache: null,
@@ -26,6 +33,10 @@ const normalizeUsername = (raw) => raw.trim().toLowerCase().replace(/^@/, "");
 function showAuth() {
   state.stopChatsWatch?.();
   state.stopMessagesWatch?.();
+  state.stopTypingWatch?.();
+  state.stopOnlineWatch?.();
+  clearInterval(state.onlineTimer);
+  clearTimeout(state.typingTimer);
   $("chat-view").classList.add("hidden");
   $("auth-view").classList.remove("hidden");
 }
@@ -89,13 +100,40 @@ function enterWorkspace() {
   $("me-handle").textContent = `@${state.profile.username}`;
   const av = $("me-avatar");
   if (av) av.textContent = (state.profile.displayName || state.profile.username || "?")[0].toUpperCase();
+  startOnlinePresence();
   startChatsWatcher();
 }
 
-function peerInfo(chat) {
+function peerIdOf(chat) {
   const myId = state.user.id;
-  const peerId = (chat.members || []).find((m) => m !== myId) || myId;
+  return (chat.members || []).find((m) => m !== myId) || myId;
+}
+
+function peerInfo(chat) {
+  const peerId = peerIdOf(chat);
   return chat.memberProfiles?.[peerId] || { username: "unknown", displayName: "User" };
+}
+
+function startOnlinePresence() {
+  state.stopOnlineWatch?.();
+  clearInterval(state.onlineTimer);
+  const beat = () =>
+    presenceSet("online", { online: true, username: state.profile.username }, 25000).catch(() => {});
+  beat();
+  state.onlineTimer = setInterval(beat, 15000);
+  state.stopOnlineWatch = presenceWatch("online", (members) => {
+    state.onlineMembers = members || {};
+    updatePeerHeader();
+    if (state.chats.length) renderChatList(state.chats);
+  });
+}
+
+function updatePeerHeader() {
+  if (!state.activeChat) return;
+  const peer = peerInfo(state.activeChat);
+  const online = Boolean(state.onlineMembers[peerIdOf(state.activeChat)]);
+  $("peer-name").textContent = peer.displayName || peer.username;
+  $("peer-handle").textContent = `@${peer.username}${online ? " · Online" : ""}`;
 }
 
 function startChatsWatcher() {
@@ -110,6 +148,7 @@ function startChatsWatcher() {
 }
 
 function renderChatList(chats) {
+  state.chats = chats;
   $("connection-badge").textContent = "Connected";
   const el = $("chat-list");
   el.innerHTML = "";
@@ -119,6 +158,7 @@ function renderChatList(chats) {
   }
   for (const chat of chats) {
     const peer = peerInfo(chat);
+    const online = Boolean(state.onlineMembers[peerIdOf(chat)]);
     const active = state.activeChat?.id === chat.id;
     const btn = document.createElement("button");
     btn.type = "button";
@@ -127,10 +167,13 @@ function renderChatList(chats) {
     }`;
     btn.innerHTML = `
       <div class="flex items-center justify-between gap-2">
-        <span class="text-sm font-medium text-white truncate">${escapeHtml(peer.displayName || peer.username)}</span>
+        <span class="flex items-center gap-1.5 text-sm font-medium text-white truncate">
+          <span class="w-2 h-2 rounded-full shrink-0 ${online ? "bg-emerald-400" : "bg-slate-600"}"></span>
+          <span class="truncate">${escapeHtml(peer.displayName || peer.username)}</span>
+        </span>
         <span class="text-[11px] text-indigo-400 shrink-0">@${escapeHtml(peer.username)}</span>
       </div>
-      <div class="text-xs text-slate-400 truncate mt-0.5">${escapeHtml(chat.lastMessage || "Start chatting")}</div>
+      <div class="text-xs text-slate-400 truncate mt-0.5 pl-3.5">${escapeHtml(chat.lastMessage || "Start chatting")}</div>
     `;
     btn.onclick = () => openChat(chat);
     el.appendChild(btn);
@@ -158,6 +201,7 @@ async function startOrOpenDm(targetProfile) {
 }
 
 function openChat(chat) {
+  if (state.activeChat?.id && state.activeChat.id !== chat.id) clearTyping(state.activeChat.id);
   state.activeChat = chat;
   state.olderMessages = [];
   state.latestMessages = [];
@@ -165,10 +209,23 @@ function openChat(chat) {
   $("sidebar-pane").classList.add("hidden", "md:flex");
   $("thread-pane").classList.remove("hidden");
   $("thread-pane").classList.add("flex");
-  const peer = peerInfo(chat);
-  $("peer-name").textContent = peer.displayName || peer.username;
-  $("peer-handle").textContent = `@${peer.username}`;
+  $("typing-indicator").classList.add("hidden");
+  updatePeerHeader();
   $("composer-bar").classList.remove("hidden");
+
+  state.stopTypingWatch?.();
+  state.stopTypingWatch = presenceWatch(`typing:${chat.id}`, (members) => {
+    const typers = Object.entries(members || {})
+      .filter(([uid, s]) => uid !== state.user.id && s?.typing)
+      .map(([, s]) => `@${s.name || "user"}`);
+    const el = $("typing-indicator");
+    if (typers.length) {
+      el.textContent = `${typers.join(", ")} ${typers.length === 1 ? "is" : "are"} typing...`;
+      el.classList.remove("hidden");
+    } else {
+      el.classList.add("hidden");
+    }
+  });
 
   state.stopMessagesWatch?.();
   state.stopMessagesWatch = watchQuery(
@@ -379,9 +436,33 @@ $("mobile-back-btn").onclick = () => {
 };
 
 $("signout-btn").onclick = async () => {
+  if (state.activeChat) clearTyping(state.activeChat.id);
+  await presenceClear("online").catch(() => {});
   await signOut();
   showAuth();
 };
+
+function notifyTyping() {
+  if (!state.activeChat || !state.profile) return;
+  const chatId = state.activeChat.id;
+  const now = Date.now();
+  if (now - state.lastTypingSentAt > 2000) {
+    state.lastTypingSentAt = now;
+    presenceSet(`typing:${chatId}`, { typing: true, name: state.profile.username }, 5000).catch(() => {});
+  }
+  clearTimeout(state.typingTimer);
+  state.typingTimer = setTimeout(() => clearTyping(chatId), 3000);
+}
+
+function clearTyping(chatId = state.activeChat?.id) {
+  clearTimeout(state.typingTimer);
+  state.lastTypingSentAt = 0;
+  if (chatId) presenceClear(`typing:${chatId}`).catch(() => {});
+}
+
+$("message-input").onfocus = notifyTyping;
+$("message-input").oninput = notifyTyping;
+$("message-input").onblur = () => clearTyping();
 
 async function updateUserSuggestions(showAllWhenEmpty = false) {
   const q = normalizeUsername($("user-search-input").value);
@@ -426,6 +507,7 @@ $("message-form").onsubmit = async (e) => {
   const st = $("composer-status");
   input.disabled = true;
   try {
+    clearTyping();
     await sendMessage({ type: "text", text });
     input.value = "";
     st.classList.add("hidden");
