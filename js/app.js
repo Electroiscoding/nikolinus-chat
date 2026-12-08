@@ -503,6 +503,7 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
   const mine = m.senderId === state.user.id;
   const row = document.createElement("div");
   row.dataset.msgId = m.id;
+  row.style.overflowAnchor = "none";
   row.className = `group relative flex flex-col ${mine ? "items-end" : "items-start"} ${
     isFirst ? "" : isGrouped ? "mt-[3px]" : "mt-4"
   } ${animate ? "msg-enter" : ""}`;
@@ -666,7 +667,7 @@ function applyScroll(reason, { box, prevHeight, prevTop, isNearBottom, appended,
     if (topSentinel) setupTopObserver(topSentinel);
   } else if (reason === "NEW_MESSAGE" && appended) {
     if (sentByMe || isNearBottom) {
-      box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+      box.scrollTop = box.scrollHeight;
       $("new-msg-wrap").classList.add("hidden");
     } else {
       $("new-msg-wrap").classList.remove("hidden");
