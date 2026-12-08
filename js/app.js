@@ -624,12 +624,40 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
     fetchMediaBlobUrl(m).then((u) => (img.src = u)).catch(() => {});
     bubble.appendChild(img);
   } else if (m.type === "video" && hasMedia) {
+    const vWrap = document.createElement("div");
+    vWrap.className = "space-y-1.5";
+    const status = document.createElement("div");
+    status.className = "text-xs text-muted px-1 py-2";
+    status.textContent = "Loading video...";
     const video = document.createElement("video");
     video.controls = true;
     video.playsInline = true;
-    video.className = "rounded-xl max-h-72 max-w-full bg-surface";
-    fetchMediaBlobUrl(m).then((u) => (video.src = u)).catch(() => {});
-    bubble.appendChild(video);
+    video.preload = "metadata";
+    video.className = "hidden rounded-xl max-h-72 max-w-full bg-surface";
+    const loadVideo = () => {
+      status.textContent = "Loading video...";
+      status.classList.remove("hidden");
+      fetchMediaBlobUrl(m)
+        .then((u) => {
+          video.src = u;
+          video.load();
+          video.classList.remove("hidden");
+          status.classList.add("hidden");
+          const dl = document.createElement("a");
+          dl.href = u;
+          dl.download = m.fileName || "video.mp4";
+          dl.className = "inline-block text-[11px] text-accent hover:underline";
+          dl.textContent = `Download ${m.fileName || "video"}`;
+          vWrap.appendChild(dl);
+        })
+        .catch((err) => {
+          status.innerHTML = `Video load failed (${escapeHtml(err.message)}). <button type="button" class="underline text-accent">Retry</button>`;
+          status.querySelector("button").onclick = loadVideo;
+        });
+    };
+    vWrap.append(status, video);
+    bubble.appendChild(vWrap);
+    loadVideo();
   } else if (m.type === "audio" && hasMedia) {
     const audio = document.createElement("audio");
     audio.controls = true;
