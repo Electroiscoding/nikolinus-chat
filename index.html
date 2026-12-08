@@ -195,7 +195,7 @@
       </header>
 
       <div id="messages-box" style="overflow-anchor: none;" class="flex-1 overflow-y-auto transition-opacity duration-150 ease-out">
-        <div id="messages-inner" style="overflow-anchor: none;" class="max-w-[760px] mx-auto w-full min-h-full px-4 sm:px-6 py-5 flex flex-col">
+        <div id="messages-inner" style="overflow-anchor: none;" class="max-w-[760px] mx-auto w-full min-h-full px-4 sm:px-6 pt-5 pb-28 flex flex-col">
           <div class="flex-1 flex items-center justify-center text-sm text-muted">
             Pick a chat or search a @username to begin.
           </div>
@@ -203,16 +203,16 @@
       </div>
 
       <!-- Floating New Message Pill -->
-      <div id="new-msg-wrap" class="hidden pointer-events-none absolute bottom-20 left-0 right-0 flex justify-center z-20 px-4">
+      <div id="new-msg-wrap" class="hidden pointer-events-none absolute bottom-24 left-0 right-0 flex justify-center z-20 px-4">
         <button id="new-msg-pill" type="button"
-          class="pointer-events-auto px-3.5 py-1.5 rounded-full bg-accent text-black text-xs font-semibold shadow-lg hover:opacity-90 transition flex items-center gap-1.5">
+          class="pointer-events-auto px-3.5 py-1.5 rounded-full bg-accent text-black text-xs font-semibold shadow-lg hover:opacity-90 active:scale-95 transition flex items-center gap-1.5">
           <span>&darr; New message</span>
         </button>
       </div>
 
-      <!-- Composer -->
-      <footer id="composer-bar" class="hidden border-t border-structural bg-canvas px-4 sm:px-6 py-3">
-        <div class="max-w-[760px] mx-auto w-full">
+      <!-- Floating Composer -->
+      <footer id="composer-bar" class="hidden pointer-events-none absolute bottom-0 left-0 right-0 z-10 px-4 sm:px-6 pb-4 pt-6 bg-gradient-to-t from-canvas via-canvas/90 to-transparent">
+        <div class="max-w-[760px] mx-auto w-full pointer-events-auto">
           <div id="typing-indicator" class="hidden items-center gap-2 text-xs text-subtle mb-2 px-1">
             <span class="inline-flex items-center gap-1">
               <span class="typing-dot w-1.5 h-1.5 rounded-full bg-accent"></span>
@@ -232,13 +232,13 @@
 
           <div id="composer-status" class="hidden text-xs text-accent mb-2 px-1"></div>
 
-          <form id="message-form" class="relative flex items-end gap-2 bg-surface border border-borderline focus-within:border-accent rounded-2xl px-2.5 py-2 transition">
+          <form id="message-form" class="relative flex items-end gap-2 bg-elevated/95 backdrop-blur-md border border-[#262626] focus-within:border-accent rounded-3xl px-3 py-2 shadow-2xl transition">
             <input id="file-input" type="file" class="hidden" />
 
             <!-- Minimal + Trigger & Popover -->
             <div class="relative shrink-0">
               <button id="plus-btn" type="button" title="Attachments & Media" aria-label="Attachments & Media"
-                class="w-8 h-8 rounded-xl bg-elevated border border-borderline text-subtle hover:text-white hover:border-subtle/40 flex items-center justify-center transition">
+                class="w-8 h-8 rounded-full bg-surface border border-borderline text-subtle hover:text-white hover:border-subtle/40 active:scale-90 flex items-center justify-center transition">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14"/></svg>
               </button>
               <div id="attach-menu" class="hidden absolute bottom-11 left-0 w-52 bg-elevated border border-borderline rounded-xl p-1.5 shadow-xl z-20 space-y-0.5">
@@ -261,7 +261,7 @@
               class="flex-1 min-w-0 max-h-32 py-1.5 px-1 bg-transparent text-[15px] leading-relaxed text-white placeholder-muted resize-none focus:outline-none overflow-y-auto"></textarea>
 
             <button id="send-btn" type="submit" aria-label="Send message" disabled
-              class="w-8 h-8 rounded-xl bg-elevated text-muted flex items-center justify-center shrink-0 active:scale-90 transition-all duration-150 disabled:opacity-60">
+              class="w-8 h-8 rounded-full bg-surface text-muted flex items-center justify-center shrink-0 active:scale-90 transition-all duration-150 disabled:opacity-60">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M12 5l7 7-7 7"/></svg>
             </button>
           </form>

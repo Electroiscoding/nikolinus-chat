@@ -279,8 +279,8 @@ function updateSendButton() {
   const hasText = $("message-input").value.trim().length > 0;
   const btn = $("send-btn");
   btn.disabled = !hasText;
-  btn.className = `w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition ${
-    hasText ? "bg-accent text-black hover:opacity-90" : "bg-elevated text-muted opacity-60 cursor-default"
+  btn.className = `w-8 h-8 rounded-full flex items-center justify-center shrink-0 active:scale-90 transition-all duration-150 ${
+    hasText ? "bg-accent text-black hover:opacity-90" : "bg-surface text-muted opacity-60 cursor-default"
   }`;
 }
 
@@ -345,7 +345,7 @@ function openChat(chat) {
       .map(([, s]) => `@${s.name || "user"}`);
     const el = $("typing-indicator");
     const box = $("messages-box");
-    const wasNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 260;
+    const wasNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 420;
     if (typers.length) {
       $("typing-text").textContent = `${typers.join(", ")} ${typers.length === 1 ? "is" : "are"} typing`;
       el.classList.remove("hidden");
@@ -716,7 +716,7 @@ function renderMessages() {
   const reason = state.scrollReason;
   const prevHeight = box.scrollHeight;
   const prevTop = box.scrollTop;
-  const isNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 260;
+  const isNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 420;
 
   const messages = normalizeMessages(state.olderMessages, state.latestMessages, state.optimisticMessages);
   const lastMsg = messages[messages.length - 1] || null;
