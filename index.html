@@ -42,13 +42,20 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
-    @keyframes msg-spring {
-      from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.96); }
-      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    @keyframes msg-spring-in {
+      0% { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.92); }
+      65% { opacity: 1; transform: translate3d(0, -1px, 0) scale(1.012); }
+      100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
     }
-    .msg-enter {
+    .msg-enter-mine {
+      transform-origin: bottom right;
       will-change: transform, opacity;
-      animation: msg-spring 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      animation: msg-spring-in 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+    }
+    .msg-enter-peer {
+      transform-origin: bottom left;
+      will-change: transform, opacity;
+      animation: msg-spring-in 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
     }
     @keyframes typing-pulse {
       0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
@@ -254,7 +261,7 @@
               class="flex-1 min-w-0 max-h-32 py-1.5 px-1 bg-transparent text-[15px] leading-relaxed text-white placeholder-muted resize-none focus:outline-none overflow-y-auto"></textarea>
 
             <button id="send-btn" type="submit" aria-label="Send message" disabled
-              class="w-8 h-8 rounded-xl bg-elevated text-muted flex items-center justify-center shrink-0 transition disabled:opacity-60">
+              class="w-8 h-8 rounded-xl bg-elevated text-muted flex items-center justify-center shrink-0 active:scale-90 transition-all duration-150 disabled:opacity-60">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M12 5l7 7-7 7"/></svg>
             </button>
           </form>

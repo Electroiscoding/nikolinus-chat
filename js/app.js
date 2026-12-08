@@ -28,11 +28,13 @@ const state = {
   profilesCache: null,
   olderMessages: [],
   latestMessages: [],
+  optimisticMessages: [],
   hasMoreOlder: false,
   loadingMessages: false,
   loadingOlder: false,
   lastOlderFetchAt: 0,
   scrollReason: "NONE",
+  scrollAnimId: null,
   lastBottomMsgId: null,
   topObserver: null,
   renderedIds: new Set(),
@@ -306,6 +308,7 @@ function openChat(chat) {
   state.activeChat = chat;
   state.olderMessages = [];
   state.latestMessages = [];
+  state.optimisticMessages = [];
   state.hasMoreOlder = false;
   state.loadingMessages = true;
   state.loadingOlder = false;
@@ -341,10 +344,13 @@ function openChat(chat) {
       .filter(([uid, s]) => uid !== state.user.id && s?.typing)
       .map(([, s]) => `@${s.name || "user"}`);
     const el = $("typing-indicator");
+    const box = $("messages-box");
+    const wasNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 260;
     if (typers.length) {
       $("typing-text").textContent = `${typers.join(", ")} ${typers.length === 1 ? "is" : "are"} typing`;
       el.classList.remove("hidden");
       el.classList.add("flex");
+      if (wasNearBottom) box.scrollTop = box.scrollHeight;
     } else {
       el.classList.add("hidden");
       el.classList.remove("flex");
@@ -504,9 +510,10 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
   const row = document.createElement("div");
   row.dataset.msgId = m.id;
   row.style.overflowAnchor = "none";
+  const enterCls = animate ? (mine ? "msg-enter-mine" : "msg-enter-peer") : "";
   row.className = `group relative flex flex-col ${mine ? "items-end" : "items-start"} ${
     isFirst ? "" : isGrouped ? "mt-[3px]" : "mt-4"
-  } ${animate ? "msg-enter" : ""}`;
+  } ${enterCls} ${m._optimistic ? "opacity-75 transition-opacity duration-150" : "transition-opacity duration-150"}`;
 
   const timeStr = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -628,12 +635,12 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
   }
 
   if (mine) {
-    const isRead = peerReadAt >= (m.created_at || 0);
+    const isRead = !m._optimistic && peerReadAt >= (m.created_at || 0);
     const tick = document.createElement("span");
     tick.dataset.role = "read-tick";
     tick.className = isRead ? "text-accent font-semibold transition-colors duration-150" : "text-muted transition-colors duration-150";
-    tick.title = isRead ? "Read" : "Sent";
-    tick.textContent = isRead ? "✓✓" : "✓";
+    tick.title = m._optimistic ? "Sending" : isRead ? "Read" : "Sent";
+    tick.textContent = m._optimistic ? "•••" : isRead ? "✓✓" : "✓";
     footer.appendChild(tick);
   }
 
@@ -646,16 +653,41 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
 
 const msgTime = (m) => new Date(m.created_at ?? m.createdAt ?? 0).getTime();
 
-function normalizeMessages(older, latest) {
+function normalizeMessages(older, latest, optimistic = []) {
   const byId = new Map();
-  for (const m of [...older, ...latest]) {
+  for (const m of [...older, ...latest, ...optimistic]) {
     if (m?.id) byId.set(m.id, m);
   }
   return Array.from(byId.values()).sort((a, b) => msgTime(a) - msgTime(b));
 }
 
+function smoothScrollToBottom(box, duration = 240) {
+  if (state.scrollAnimId) cancelAnimationFrame(state.scrollAnimId);
+  const start = box.scrollTop;
+  const target = box.scrollHeight - box.clientHeight;
+  const delta = target - start;
+  if (delta <= 2) {
+    box.scrollTop = box.scrollHeight;
+    return;
+  }
+  const t0 = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / duration);
+    const eased = 1 - Math.pow(1 - p, 3);
+    box.scrollTop = start + (box.scrollHeight - box.clientHeight - start) * eased;
+    if (p < 1) {
+      state.scrollAnimId = requestAnimationFrame(step);
+    } else {
+      box.scrollTop = box.scrollHeight;
+      state.scrollAnimId = null;
+    }
+  };
+  state.scrollAnimId = requestAnimationFrame(step);
+}
+
 function applyScroll(reason, { box, prevHeight, prevTop, isNearBottom, appended, sentByMe, topSentinel }) {
   if (reason === "CHAT_OPEN") {
+    if (state.scrollAnimId) cancelAnimationFrame(state.scrollAnimId);
     box.scrollTop = box.scrollHeight;
     $("new-msg-wrap").classList.add("hidden");
     requestAnimationFrame(() => {
@@ -663,11 +695,12 @@ function applyScroll(reason, { box, prevHeight, prevTop, isNearBottom, appended,
       if (topSentinel) setupTopObserver(topSentinel);
     });
   } else if (reason === "PREPEND_OLDER") {
+    if (state.scrollAnimId) cancelAnimationFrame(state.scrollAnimId);
     box.scrollTop = (box.scrollHeight - prevHeight) + prevTop;
     if (topSentinel) setupTopObserver(topSentinel);
   } else if (reason === "NEW_MESSAGE" && appended) {
     if (sentByMe || isNearBottom) {
-      requestAnimationFrame(() => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
+      requestAnimationFrame(() => smoothScrollToBottom(box));
       $("new-msg-wrap").classList.add("hidden");
     } else {
       $("new-msg-wrap").classList.remove("hidden");
@@ -683,9 +716,9 @@ function renderMessages() {
   const reason = state.scrollReason;
   const prevHeight = box.scrollHeight;
   const prevTop = box.scrollTop;
-  const isNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const isNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 260;
 
-  const messages = normalizeMessages(state.olderMessages, state.latestMessages);
+  const messages = normalizeMessages(state.olderMessages, state.latestMessages, state.optimisticMessages);
   const lastMsg = messages[messages.length - 1] || null;
   const appended = Boolean(lastMsg && state.lastBottomMsgId && lastMsg.id !== state.lastBottomMsgId);
   const sentByMe = Boolean(appended && lastMsg.senderId === state.user.id);
@@ -731,15 +764,16 @@ function renderMessages() {
     const existing = inner.querySelector(`[data-msg-id="${CSS.escape(m.id)}"]`);
 
     if (existing) {
+      if (!m._optimistic) existing.classList.remove("opacity-75");
       const wrap = existing.querySelector('[data-role="wrap"]');
       if (wrap) renderMessageReactions(wrap, m, mine);
       if (mine) {
         const tick = existing.querySelector('[data-role="read-tick"]');
         if (tick) {
-          const isRead = peerReadAt >= (m.created_at || 0);
+          const isRead = !m._optimistic && peerReadAt >= (m.created_at || 0);
           tick.className = isRead ? "text-accent font-semibold transition-colors duration-150" : "text-muted transition-colors duration-150";
-          tick.title = isRead ? "Read" : "Sent";
-          tick.textContent = isRead ? "✓✓" : "✓";
+          tick.title = m._optimistic ? "Sending" : isRead ? "Read" : "Sent";
+          tick.textContent = m._optimistic ? "•••" : isRead ? "✓✓" : "✓";
         }
       }
       state.renderedIds.add(m.id);
@@ -762,8 +796,7 @@ function renderMessages() {
 }
 
 $("new-msg-pill").onclick = () => {
-  const box = $("messages-box");
-  box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+  smoothScrollToBottom($("messages-box"));
   $("new-msg-wrap").classList.add("hidden");
 };
 
@@ -946,23 +979,58 @@ $("user-search-input").oninput = () => updateUserSuggestions(true);
 $("message-form").onsubmit = async (e) => {
   e.preventDefault();
   const text = msgInput.value.trim();
-  if (!text) return;
+  if (!text || !state.activeChat) return;
   const st = $("composer-status");
-  msgInput.disabled = true;
+  const chatId = state.activeChat.id;
+  const replySnapshot = state.replyTo ? { ...state.replyTo } : null;
+  const tempId = `opt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  // Hyper-optimistic: clear input and render tactile bubble at 0ms
+  msgInput.value = "";
+  localStorage.removeItem(draftKey(chatId));
+  resizeTextarea();
+  updateSendButton();
+  msgInput.focus();
+  clearTyping(chatId);
+  st.classList.add("hidden");
+
+  const optimistic = {
+    id: tempId,
+    senderId: state.user.id,
+    senderUsername: state.profile.username,
+    type: "text",
+    text,
+    replyTo: replySnapshot,
+    created_at: Date.now(),
+    _optimistic: true,
+  };
+  state.optimisticMessages.push(optimistic);
+  state.scrollReason = "NEW_MESSAGE";
+  renderMessages();
+
   try {
-    clearTyping();
-    await sendMessage({ type: "text", text });
-    msgInput.value = "";
-    if (state.activeChat) localStorage.removeItem(draftKey(state.activeChat.id));
+    const saved = await sendMessage({ type: "text", text });
+    state.optimisticMessages = state.optimisticMessages.filter((m) => m.id !== tempId);
+    const el = $("messages-inner").querySelector(`[data-msg-id="${CSS.escape(tempId)}"]`);
+    if (el && saved?.id) {
+      el.dataset.msgId = saved.id;
+      el.classList.remove("opacity-75");
+      state.renderedIds.add(saved.id);
+      if (state.lastBottomMsgId === tempId) state.lastBottomMsgId = saved.id;
+      const tick = el.querySelector('[data-role="read-tick"]');
+      if (tick) {
+        tick.textContent = "✓";
+        tick.title = "Sent";
+      }
+    }
+  } catch (err) {
+    state.optimisticMessages = state.optimisticMessages.filter((m) => m.id !== tempId);
+    $("messages-inner").querySelector(`[data-msg-id="${CSS.escape(tempId)}"]`)?.remove();
+    msgInput.value = text;
     resizeTextarea();
     updateSendButton();
-    st.classList.add("hidden");
-  } catch (err) {
     st.textContent = `Send failed: ${err.message}`;
     st.classList.remove("hidden");
-  } finally {
-    msgInput.disabled = false;
-    msgInput.focus();
   }
 };
 
