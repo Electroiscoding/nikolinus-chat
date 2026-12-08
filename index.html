@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark h-full overflow-hidden">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -72,7 +72,7 @@
     ::-webkit-scrollbar-thumb:hover { background: #333333; }
   </style>
 </head>
-<body class="bg-canvas text-white antialiased min-h-screen flex flex-col selection:bg-accent/30 selection:text-white">
+<body style="height: 100dvh; overflow: hidden;" class="bg-canvas text-white antialiased h-[100dvh] overflow-hidden flex flex-col selection:bg-accent/30 selection:text-white">
 
   <!-- Auth Screen -->
   <main id="auth-view" class="hidden flex-1 flex items-center justify-center p-4 bg-canvas">
