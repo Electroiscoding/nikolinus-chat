@@ -667,7 +667,7 @@ function applyScroll(reason, { box, prevHeight, prevTop, isNearBottom, appended,
     if (topSentinel) setupTopObserver(topSentinel);
   } else if (reason === "NEW_MESSAGE" && appended) {
     if (sentByMe || isNearBottom) {
-      box.scrollTop = box.scrollHeight;
+      requestAnimationFrame(() => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
       $("new-msg-wrap").classList.add("hidden");
     } else {
       $("new-msg-wrap").classList.remove("hidden");
