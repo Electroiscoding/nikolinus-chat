@@ -2,7 +2,7 @@ import { getMe, signIn, signOut, signUp } from "./services/auth.js";
 import { addDoc, getDoc, patchDoc, presenceClear, presenceSet, presenceWatch, putDoc, queryDocs, watchQuery } from "./services/db.js";
 import { getSession } from "./services/http.js";
 import { extractMediaInfo, getMediaStreamUrl, synthesizeSpeech, transcribeAudio } from "./services/media.js";
-import { fetchObjectBlobUrl, uploadObject } from "./services/storage.js";
+import { fetchMediaBlobUrl, uploadFileSmart, uploadObject } from "./services/storage.js";
 
 const $ = (id) => document.getElementById(id);
 const GROUP_WINDOW_MS = 3 * 60 * 1000;
@@ -616,25 +616,33 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
     bubble.appendChild(rq);
   }
 
-  if (m.type === "image" && m.storagePath) {
+  const hasMedia = Boolean(m.storagePath || m.storageParts?.length);
+  if (m.type === "image" && hasMedia) {
     const img = document.createElement("img");
     img.className = "rounded-xl max-h-64 object-cover bg-surface";
     img.alt = m.fileName || "image";
-    fetchObjectBlobUrl(m.storagePath).then((u) => (img.src = u)).catch(() => {});
+    fetchMediaBlobUrl(m).then((u) => (img.src = u)).catch(() => {});
     bubble.appendChild(img);
-  } else if (m.type === "audio" && m.storagePath) {
+  } else if (m.type === "video" && hasMedia) {
+    const video = document.createElement("video");
+    video.controls = true;
+    video.playsInline = true;
+    video.className = "rounded-xl max-h-72 max-w-full bg-surface";
+    fetchMediaBlobUrl(m).then((u) => (video.src = u)).catch(() => {});
+    bubble.appendChild(video);
+  } else if (m.type === "audio" && hasMedia) {
     const audio = document.createElement("audio");
     audio.controls = true;
     audio.className = "max-w-xs";
-    fetchObjectBlobUrl(m.storagePath).then((u) => (audio.src = u)).catch(() => {});
+    fetchMediaBlobUrl(m).then((u) => (audio.src = u)).catch(() => {});
     bubble.appendChild(audio);
-  } else if (m.type === "file" && m.storagePath) {
+  } else if (m.type === "file" && hasMedia) {
     const link = document.createElement("button");
     link.type = "button";
     link.className = "underline text-xs font-medium text-accent";
     link.textContent = `Download ${m.fileName || "file"}`;
     link.onclick = async () => {
-      const u = await fetchObjectBlobUrl(m.storagePath);
+      const u = await fetchMediaBlobUrl(m);
       window.open(u, "_blank");
     };
     bubble.appendChild(link);
@@ -1118,9 +1126,17 @@ $("file-input").onchange = async (e) => {
   try {
     const safeName = file.name.replace(/[^\w.-]/g, "_");
     const path = `chat-media/${state.user.id}/${Date.now()}_${safeName}`;
-    await uploadObject(path, file, file.type);
-    const type = file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "audio" : "file";
-    await sendMessage({ type, storagePath: path, fileName: file.name, mimeType: file.type, text: "" });
+    const stored = await uploadFileSmart(path, file, file.type, (part, total) => {
+      st.textContent = `Uploading ${file.name} (${part}/${total})...`;
+    });
+    const type = file.type.startsWith("image/")
+      ? "image"
+      : file.type.startsWith("video/")
+        ? "video"
+        : file.type.startsWith("audio/")
+          ? "audio"
+          : "file";
+    await sendMessage({ type, ...stored, fileName: file.name, mimeType: file.type, text: "" });
     st.classList.add("hidden");
   } catch (err) {
     st.textContent = `Upload failed: ${err.message}`;
