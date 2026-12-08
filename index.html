@@ -170,7 +170,7 @@
     </aside>
 
     <!-- Active Thread -->
-    <section id="thread-pane" class="hidden md:flex flex-1 flex-col bg-canvas min-w-0">
+    <section id="thread-pane" class="relative hidden md:flex flex-1 flex-col bg-canvas min-w-0">
       <header id="thread-header" class="h-14 px-4 md:px-6 border-b border-structural bg-canvas flex items-center justify-between gap-3 shrink-0">
         <div class="flex items-center gap-3 min-w-0">
           <button id="mobile-back-btn" type="button" aria-label="Back to conversations"
@@ -192,6 +192,14 @@
             Pick a chat or search a @username to begin.
           </div>
         </div>
+      </div>
+
+      <!-- Floating New Message Pill -->
+      <div id="new-msg-wrap" class="hidden pointer-events-none absolute bottom-20 left-0 right-0 flex justify-center z-20 px-4">
+        <button id="new-msg-pill" type="button"
+          class="pointer-events-auto px-3.5 py-1.5 rounded-full bg-accent text-black text-xs font-semibold shadow-lg hover:opacity-90 transition flex items-center gap-1.5">
+          <span>&darr; New message</span>
+        </button>
       </div>
 
       <!-- Composer -->

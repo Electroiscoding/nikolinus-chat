@@ -31,6 +31,8 @@ const state = {
   hasMoreOlder: false,
   loadingMessages: false,
   loadingOlder: false,
+  needsInitialSnap: false,
+  lastBottomMsgId: null,
   topObserver: null,
   renderedIds: new Set(),
   replyTo: null,
@@ -177,8 +179,9 @@ function startChatsWatcher() {
       if (state.activeChat) {
         const updated = chats.find((c) => c.id === state.activeChat.id);
         if (updated) {
+          const readChanged = JSON.stringify(state.activeChat.readBy || {}) !== JSON.stringify(updated.readBy || {});
           state.activeChat = updated;
-          renderMessages(true);
+          if (readChanged && !state.loadingMessages) renderMessages("preserve");
         }
       }
       renderChatList(chats);
@@ -300,7 +303,10 @@ function openChat(chat) {
   state.hasMoreOlder = false;
   state.loadingMessages = true;
   state.loadingOlder = false;
+  state.needsInitialSnap = true;
+  state.lastBottomMsgId = null;
   state.renderedIds = new Set();
+  $("new-msg-wrap").classList.add("hidden");
   clearReply();
   markChatRead(chat);
   if (state.chats.length) renderChatList(state.chats);
@@ -349,7 +355,7 @@ function openChat(chat) {
       state.latestMessages = docs;
       if (firstLoad && docs.length >= 50) state.hasMoreOlder = true;
       markChatRead(state.activeChat);
-      renderMessages(false);
+      renderMessages(firstLoad ? "snap" : "auto");
     }
   );
 }
@@ -370,7 +376,7 @@ async function loadOlderMessages() {
     state.hasMoreOlder = older.length >= 50;
     if (older.length) {
       state.olderMessages = [...older, ...state.olderMessages];
-      renderMessages(true);
+      renderMessages("prepend");
     } else {
       $("top-sentinel")?.remove();
     }
@@ -461,15 +467,22 @@ async function toggleReaction(msg, emoji) {
   await patchDoc(`chats/${state.activeChat.id}/messages`, msg.id, { reactions }).catch(() => {});
 }
 
-function renderMessages(preserveScroll = false) {
+function renderMessages(scrollMode = "auto") {
   if (state.loadingMessages) return;
   const box = $("messages-box");
   const inner = $("messages-inner");
   const prevHeight = box.scrollHeight;
   const prevTop = box.scrollTop;
+  const isNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 150;
 
   const seen = new Set();
   const messages = [...state.olderMessages, ...state.latestMessages].filter((m) => !seen.has(m.id) && seen.add(m.id));
+  const lastMsg = messages[messages.length - 1] || null;
+  const appended = Boolean(lastMsg && state.lastBottomMsgId && lastMsg.id !== state.lastBottomMsgId);
+  const sentByMe = Boolean(appended && lastMsg.senderId === state.user.id);
+  state.lastBottomMsgId = lastMsg?.id || null;
+
+  state.topObserver?.disconnect();
   inner.innerHTML = "";
 
   if (!messages.length) {
@@ -477,14 +490,12 @@ function renderMessages(preserveScroll = false) {
     return;
   }
 
+  let topSentinel = null;
   if (state.hasMoreOlder) {
-    const sentinel = document.createElement("div");
-    sentinel.id = "top-sentinel";
-    sentinel.className = "h-2 w-full shrink-0";
-    inner.appendChild(sentinel);
-    setupTopObserver(sentinel);
-  } else {
-    state.topObserver?.disconnect();
+    topSentinel = document.createElement("div");
+    topSentinel.id = "top-sentinel";
+    topSentinel.className = "h-2 w-full shrink-0";
+    inner.appendChild(topSentinel);
   }
 
   const peerId = state.activeChat ? peerIdOf(state.activeChat) : null;
@@ -556,7 +567,9 @@ function renderMessages(preserveScroll = false) {
       img.className = "rounded-xl max-h-64 object-cover bg-surface";
       img.alt = m.fileName || "image";
       img.onload = () => {
-        if (!preserveScroll) box.scrollTop = box.scrollHeight;
+        if (box.scrollHeight - box.scrollTop - box.clientHeight < 220) {
+          box.scrollTop = box.scrollHeight;
+        }
       };
       fetchObjectBlobUrl(m.storagePath).then((u) => (img.src = u)).catch(() => {});
       bubble.appendChild(img);
@@ -660,12 +673,43 @@ function renderMessages(preserveScroll = false) {
     inner.appendChild(row);
   });
 
-  if (preserveScroll) {
-    box.scrollTop = prevTop + (box.scrollHeight - prevHeight);
+  if (scrollMode === "snap" || state.needsInitialSnap) {
+    state.needsInitialSnap = false;
+    box.scrollTop = box.scrollHeight;
+    $("new-msg-wrap").classList.add("hidden");
+  } else if (scrollMode === "prepend") {
+    box.scrollTop = box.scrollHeight - prevHeight;
+  } else if (scrollMode === "preserve") {
+    box.scrollTop = prevTop;
+  } else if (appended) {
+    if (sentByMe || isNearBottom) {
+      box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+      $("new-msg-wrap").classList.add("hidden");
+    } else {
+      box.scrollTop = prevTop;
+      $("new-msg-wrap").classList.remove("hidden");
+    }
+  } else if (isNearBottom) {
+    box.scrollTop = box.scrollHeight;
   } else {
-    requestAnimationFrame(() => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
+    box.scrollTop = prevTop;
   }
+
+  if (topSentinel) setupTopObserver(topSentinel);
 }
+
+$("new-msg-pill").onclick = () => {
+  const box = $("messages-box");
+  box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+  $("new-msg-wrap").classList.add("hidden");
+};
+
+$("messages-box").addEventListener("scroll", () => {
+  const box = $("messages-box");
+  if (box.scrollHeight - box.scrollTop - box.clientHeight < 80) {
+    $("new-msg-wrap").classList.add("hidden");
+  }
+});
 
 async function sendMessage(payload) {
   if (!state.activeChat) return;
