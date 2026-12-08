@@ -195,7 +195,7 @@
       </header>
 
       <div id="messages-box" style="overflow-anchor: none;" class="flex-1 overflow-y-auto transition-opacity duration-150 ease-out">
-        <div id="messages-inner" style="overflow-anchor: none;" class="max-w-[760px] mx-auto w-full min-h-full px-4 sm:px-6 pt-5 pb-28 flex flex-col">
+        <div id="messages-inner" style="overflow-anchor: none;" class="max-w-[760px] mx-auto w-full min-h-full px-4 sm:px-6 pt-5 pb-6 flex flex-col">
           <div class="flex-1 flex items-center justify-center text-sm text-muted">
             Pick a chat or search a @username to begin.
           </div>
@@ -203,16 +203,16 @@
       </div>
 
       <!-- Floating New Message Pill -->
-      <div id="new-msg-wrap" class="hidden pointer-events-none absolute bottom-24 left-0 right-0 flex justify-center z-20 px-4">
+      <div id="new-msg-wrap" class="hidden pointer-events-none absolute bottom-20 left-0 right-0 flex justify-center z-20 px-4">
         <button id="new-msg-pill" type="button"
           class="pointer-events-auto px-3.5 py-1.5 rounded-full bg-accent text-black text-xs font-semibold shadow-lg hover:opacity-90 active:scale-95 transition flex items-center gap-1.5">
           <span>&darr; New message</span>
         </button>
       </div>
 
-      <!-- Floating Composer -->
-      <footer id="composer-bar" class="hidden pointer-events-none absolute bottom-0 left-0 right-0 z-10 px-4 sm:px-6 pb-4 pt-6 bg-gradient-to-t from-canvas via-canvas/90 to-transparent">
-        <div class="max-w-[760px] mx-auto w-full pointer-events-auto">
+      <!-- Locked Rounded Composer -->
+      <footer id="composer-bar" class="hidden shrink-0 bg-canvas px-4 sm:px-6 pb-4 pt-2">
+        <div class="max-w-[760px] mx-auto w-full">
           <div id="typing-indicator" class="hidden items-center gap-2 text-xs text-subtle mb-2 px-1">
             <span class="inline-flex items-center gap-1">
               <span class="typing-dot w-1.5 h-1.5 rounded-full bg-accent"></span>
