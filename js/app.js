@@ -5,6 +5,9 @@ import { extractMediaInfo, getMediaStreamUrl, synthesizeSpeech, transcribeAudio 
 import { fetchObjectBlobUrl, uploadObject } from "./services/storage.js";
 
 const $ = (id) => document.getElementById(id);
+const GROUP_WINDOW_MS = 3 * 60 * 1000;
+const QUICK_EMOJIS = ["👍", "❤️", "😂", "🔥"];
+const URL_REGEX = /(https?:\/\/[^\s<]+)/g;
 
 const state = {
   mode: "signin",
@@ -26,15 +29,38 @@ const state = {
   olderMessages: [],
   latestMessages: [],
   hasMoreOlder: false,
+  loadingMessages: false,
+  loadingOlder: false,
+  topObserver: null,
+  renderedIds: new Set(),
+  replyTo: null,
+  linkPreviewCache: new Map(),
 };
 
 const normalizeUsername = (raw) => raw.trim().toLowerCase().replace(/^@/, "");
+const escapeHtml = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const draftKey = (chatId) => `nikolinus_draft_${chatId}`;
+const readKey = (chatId) => `nikolinus_read_${state.user?.id}_${chatId}`;
+const getReadAt = (chatId) => Number(localStorage.getItem(readKey(chatId)) || 0);
+
+function markChatRead(chat) {
+  if (!chat || !state.user) return;
+  const now = Date.now();
+  localStorage.setItem(readKey(chat.id), String(now));
+  const peerRead = chat.readBy?.[state.user.id] || 0;
+  if (now - peerRead > 3000) {
+    patchDoc("chats", chat.id, { readBy: { ...(chat.readBy || {}), [state.user.id]: now } }).catch(() => {});
+  }
+}
 
 function showAuth() {
   state.stopChatsWatch?.();
   state.stopMessagesWatch?.();
   state.stopTypingWatch?.();
   state.stopOnlineWatch?.();
+  state.topObserver?.disconnect();
   clearInterval(state.onlineTimer);
   clearTimeout(state.typingTimer);
   $("chat-view").classList.add("hidden");
@@ -52,8 +78,8 @@ function setAuthMode(mode) {
   $("signup-extra").classList.toggle("hidden", !isSignup);
   $("auth-username").required = isSignup;
   $("auth-submit").textContent = isSignup ? "Create Account" : "Sign In";
-  $("tab-signin").className = `py-2 text-sm font-medium rounded-lg transition ${!isSignup ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"}`;
-  $("tab-signup").className = `py-2 text-sm font-medium rounded-lg transition ${isSignup ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"}`;
+  $("tab-signin").className = `py-2 text-sm font-medium rounded-lg transition ${!isSignup ? "bg-white text-black" : "text-muted hover:text-white"}`;
+  $("tab-signup").className = `py-2 text-sm font-medium rounded-lg transition ${isSignup ? "bg-white text-black" : "text-muted hover:text-white"}`;
   $("auth-error").classList.add("hidden");
 }
 
@@ -129,51 +155,71 @@ function startOnlinePresence() {
 }
 
 function updatePeerHeader() {
-  if (!state.activeChat) return;
+  const dot = $("peer-online-dot");
+  if (!state.activeChat) {
+    dot.classList.add("hidden");
+    return;
+  }
   const peer = peerInfo(state.activeChat);
   const online = Boolean(state.onlineMembers[peerIdOf(state.activeChat)]);
+  dot.classList.remove("hidden");
+  dot.className = `w-1.5 h-1.5 rounded-full shrink-0 ${online ? "bg-accent" : "bg-[#404040]"}`;
   $("peer-name").textContent = peer.displayName || peer.username;
-  $("peer-handle").textContent = `@${peer.username}${online ? " · Online" : ""}`;
+  $("peer-handle").textContent = `@${peer.username}`;
 }
 
 function startChatsWatcher() {
   state.stopChatsWatch?.();
   state.stopChatsWatch = watchQuery(
     { collection: "chats", where: [["members", "array-contains", state.user.id]], orderBy: [["updated_at", "desc"]] },
-    renderChatList,
+    (chats) => {
+      $("connection-status").classList.add("hidden");
+      if (state.activeChat) {
+        const updated = chats.find((c) => c.id === state.activeChat.id);
+        if (updated) {
+          state.activeChat = updated;
+          renderMessages(true);
+        }
+      }
+      renderChatList(chats);
+    },
     () => {
-      $("connection-badge").textContent = "Reconnecting...";
+      $("connection-status").classList.remove("hidden");
     }
   );
 }
 
 function renderChatList(chats) {
   state.chats = chats;
-  $("connection-badge").textContent = "Connected";
   const el = $("chat-list");
   el.innerHTML = "";
   if (!chats.length) {
-    el.innerHTML = `<p class="text-xs text-slate-500 px-3 py-4">No conversations yet. Find a @username above.</p>`;
+    el.innerHTML = `<p class="text-xs text-muted px-3 py-4">No conversations yet. Search a @username above.</p>`;
     return;
   }
   for (const chat of chats) {
     const peer = peerInfo(chat);
     const online = Boolean(state.onlineMembers[peerIdOf(chat)]);
     const active = state.activeChat?.id === chat.id;
+    const unread = !active && (chat.updated_at || 0) > getReadAt(chat.id) && chat.lastSenderId !== state.user.id;
+
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `w-full text-left px-3 py-2.5 rounded-xl transition border ${
-      active ? "bg-indigo-600/20 border-indigo-500/50" : "bg-transparent border-transparent hover:bg-elevated"
+      active ? "bg-elevated border-borderline" : "bg-transparent border-transparent hover:bg-surface"
     }`;
     btn.innerHTML = `
       <div class="flex items-center justify-between gap-2">
-        <span class="flex items-center gap-1.5 text-sm font-medium text-white truncate">
-          <span class="w-2 h-2 rounded-full shrink-0 ${online ? "bg-emerald-400" : "bg-slate-600"}"></span>
+        <span class="flex items-center gap-2 text-sm ${unread ? "font-semibold text-white" : "font-medium text-white/90"} truncate">
+          <span class="w-1.5 h-1.5 rounded-full shrink-0 ${online ? "bg-accent" : "bg-[#404040]"}"></span>
           <span class="truncate">${escapeHtml(peer.displayName || peer.username)}</span>
         </span>
-        <span class="text-[11px] text-indigo-400 shrink-0">@${escapeHtml(peer.username)}</span>
+        <span class="flex items-center gap-1.5 shrink-0">
+          ${unread ? `<span class="w-2 h-2 rounded-full bg-accent"></span>` : ""}
+          <span class="text-[11px] text-muted">@${escapeHtml(peer.username)}</span>
+        </span>
       </div>
-      <div class="text-xs text-slate-400 truncate mt-0.5 pl-3.5">${escapeHtml(chat.lastMessage || "Start chatting")}</div>
+      <div class="text-xs ${unread ? "text-subtle font-medium" : "text-muted"} truncate mt-0.5 pl-3.5">${escapeHtml(chat.lastMessage || "Start chatting")}</div>
     `;
     btn.onclick = () => openChat(chat);
     el.appendChild(btn);
@@ -200,18 +246,82 @@ async function startOrOpenDm(targetProfile) {
   openChat(chat);
 }
 
+function renderSkeleton() {
+  const inner = $("messages-inner");
+  inner.innerHTML = `
+    <div class="space-y-4 py-2 animate-pulse">
+      <div class="flex justify-start"><div class="h-10 w-52 rounded-2xl bg-elevated border border-borderline"></div></div>
+      <div class="flex justify-end"><div class="h-10 w-44 rounded-2xl bg-elevated border border-borderline"></div></div>
+      <div class="flex justify-start"><div class="h-14 w-64 rounded-2xl bg-elevated border border-borderline"></div></div>
+      <div class="flex justify-end"><div class="h-10 w-36 rounded-2xl bg-elevated border border-borderline"></div></div>
+    </div>
+  `;
+}
+
+function resizeTextarea() {
+  const el = $("message-input");
+  el.style.height = "auto";
+  el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+}
+
+function updateSendButton() {
+  const hasText = $("message-input").value.trim().length > 0;
+  const btn = $("send-btn");
+  btn.disabled = !hasText;
+  btn.className = `w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition ${
+    hasText ? "bg-accent text-black hover:opacity-90" : "bg-elevated text-muted opacity-60 cursor-default"
+  }`;
+}
+
+function clearReply() {
+  state.replyTo = null;
+  $("reply-preview").classList.add("hidden");
+  $("reply-preview").classList.remove("flex");
+}
+
+function setReply(msg) {
+  state.replyTo = {
+    id: msg.id,
+    senderUsername: msg.senderUsername || "user",
+    text: msg.text || `[${msg.type || "attachment"}]`,
+  };
+  $("reply-author").textContent = `Replying to @${state.replyTo.senderUsername}`;
+  $("reply-snippet").textContent = state.replyTo.text;
+  $("reply-preview").classList.remove("hidden");
+  $("reply-preview").classList.add("flex");
+  $("message-input").focus();
+}
+
 function openChat(chat) {
   if (state.activeChat?.id && state.activeChat.id !== chat.id) clearTyping(state.activeChat.id);
   state.activeChat = chat;
   state.olderMessages = [];
   state.latestMessages = [];
   state.hasMoreOlder = false;
+  state.loadingMessages = true;
+  state.loadingOlder = false;
+  state.renderedIds = new Set();
+  clearReply();
+  markChatRead(chat);
+  if (state.chats.length) renderChatList(state.chats);
+
   $("sidebar-pane").classList.add("hidden", "md:flex");
   $("thread-pane").classList.remove("hidden");
   $("thread-pane").classList.add("flex");
   $("typing-indicator").classList.add("hidden");
+  $("typing-indicator").classList.remove("flex");
   updatePeerHeader();
   $("composer-bar").classList.remove("hidden");
+
+  const box = $("messages-box");
+  box.style.opacity = "0.7";
+  renderSkeleton();
+
+  const input = $("message-input");
+  input.value = localStorage.getItem(draftKey(chat.id)) || "";
+  resizeTextarea();
+  updateSendButton();
+  requestAnimationFrame(() => input.focus());
 
   state.stopTypingWatch?.();
   state.stopTypingWatch = presenceWatch(`typing:${chat.id}`, (members) => {
@@ -220,10 +330,12 @@ function openChat(chat) {
       .map(([, s]) => `@${s.name || "user"}`);
     const el = $("typing-indicator");
     if (typers.length) {
-      el.textContent = `${typers.join(", ")} ${typers.length === 1 ? "is" : "are"} typing...`;
+      $("typing-text").textContent = `${typers.join(", ")} ${typers.length === 1 ? "is" : "are"} typing`;
       el.classList.remove("hidden");
+      el.classList.add("flex");
     } else {
       el.classList.add("hidden");
+      el.classList.remove("flex");
     }
   });
 
@@ -231,83 +343,221 @@ function openChat(chat) {
   state.stopMessagesWatch = watchQuery(
     { collection: `chats/${chat.id}/messages`, orderBy: [["created_at", "asc"]], limit: 50, limitToLast: true },
     (docs) => {
+      const firstLoad = state.loadingMessages;
+      state.loadingMessages = false;
+      box.style.opacity = "1";
       state.latestMessages = docs;
-      if (docs.length > 0 && state.olderMessages.length === 0) state.hasMoreOlder = true;
-      renderMessages();
+      if (firstLoad && docs.length >= 50) state.hasMoreOlder = true;
+      markChatRead(state.activeChat);
+      renderMessages(false);
     }
   );
 }
 
 async function loadOlderMessages() {
-  if (!state.activeChat) return;
-  const all = [...state.olderMessages, ...state.latestMessages];
-  if (!all.length) return;
-  const batch = await queryDocs({
-    collection: `chats/${state.activeChat.id}/messages`,
-    orderBy: [["created_at", "desc"]],
-    limit: 50,
-    offset: all.length,
-  });
-  const older = batch.reverse();
-  state.hasMoreOlder = older.length >= 50;
-  if (older.length) {
-    state.olderMessages = [...older, ...state.olderMessages];
+  if (!state.activeChat || state.loadingOlder || !state.hasMoreOlder) return;
+  state.loadingOlder = true;
+  try {
+    const all = [...state.olderMessages, ...state.latestMessages];
+    if (!all.length) return;
+    const batch = await queryDocs({
+      collection: `chats/${state.activeChat.id}/messages`,
+      orderBy: [["created_at", "desc"]],
+      limit: 50,
+      offset: all.length,
+    });
+    const older = batch.reverse();
+    state.hasMoreOlder = older.length >= 50;
+    if (older.length) {
+      state.olderMessages = [...older, ...state.olderMessages];
+      renderMessages(true);
+    } else {
+      $("top-sentinel")?.remove();
+    }
+  } finally {
+    state.loadingOlder = false;
   }
-  renderMessages(true);
 }
 
-async function renderMessages(preserveScroll = false) {
+function setupTopObserver(sentinel) {
+  state.topObserver?.disconnect();
+  if (!sentinel) return;
+  state.topObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries[0]?.isIntersecting && state.hasMoreOlder && !state.loadingOlder) {
+        loadOlderMessages();
+      }
+    },
+    { root: $("messages-box"), rootMargin: "80px 0px 0px 0px" }
+  );
+  state.topObserver.observe(sentinel);
+}
+
+function renderTextWithLinks(container, text) {
+  const parts = String(text).split(URL_REGEX);
+  for (const part of parts) {
+    if (!part) continue;
+    if (/^https?:\/\//.test(part)) {
+      const a = document.createElement("a");
+      a.href = part;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.className = "text-accent font-medium hover:underline";
+      a.textContent = part;
+      container.appendChild(a);
+    } else {
+      container.appendChild(document.createTextNode(part));
+    }
+  }
+}
+
+function attachLinkPreview(bubble, text) {
+  const match = String(text).match(/https?:\/\/[^\s<]+/);
+  if (!match) return;
+  const url = match[0];
+  const cached = state.linkPreviewCache.get(url);
+  if (cached === null) return;
+  const renderCard = (info) => {
+    if (!info?.title) return;
+    const card = document.createElement("a");
+    card.href = url;
+    card.target = "_blank";
+    card.rel = "noopener noreferrer";
+    card.className = "block mt-1.5 bg-surface border border-borderline hover:border-accent/60 rounded-xl px-3 py-2 text-xs transition";
+    let host = "";
+    try {
+      host = new URL(url).hostname;
+    } catch {}
+    card.innerHTML = `
+      <div class="text-white font-medium truncate">${escapeHtml(info.title)}</div>
+      <div class="text-[11px] text-muted truncate mt-0.5">${escapeHtml(host || url)}</div>
+    `;
+    bubble.appendChild(card);
+  };
+  if (cached) {
+    renderCard(cached);
+    return;
+  }
+  state.linkPreviewCache.set(url, null);
+  extractMediaInfo(url)
+    .then((info) => {
+      if (info?.title) {
+        state.linkPreviewCache.set(url, info);
+        renderCard(info);
+      }
+    })
+    .catch(() => {});
+}
+
+async function toggleReaction(msg, emoji) {
+  if (!state.activeChat) return;
+  const reactions = { ...(msg.reactions || {}) };
+  const list = Array.isArray(reactions[emoji]) ? [...reactions[emoji]] : [];
+  const idx = list.indexOf(state.user.id);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.push(state.user.id);
+  if (list.length) reactions[emoji] = list;
+  else delete reactions[emoji];
+  await patchDoc(`chats/${state.activeChat.id}/messages`, msg.id, { reactions }).catch(() => {});
+}
+
+function renderMessages(preserveScroll = false) {
+  if (state.loadingMessages) return;
   const box = $("messages-box");
+  const inner = $("messages-inner");
   const prevHeight = box.scrollHeight;
+  const prevTop = box.scrollTop;
+
   const seen = new Set();
   const messages = [...state.olderMessages, ...state.latestMessages].filter((m) => !seen.has(m.id) && seen.add(m.id));
-  box.innerHTML = "";
+  inner.innerHTML = "";
+
   if (!messages.length) {
-    box.innerHTML = `<div class="h-full flex items-center justify-center text-sm text-slate-500">Say hello to start the conversation.</div>`;
+    inner.innerHTML = `<div class="flex-1 flex items-center justify-center text-sm text-muted">Say hello to start the conversation.</div>`;
     return;
   }
 
   if (state.hasMoreOlder) {
-    const wrap = document.createElement("div");
-    wrap.className = "flex justify-center pb-2";
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "px-3 py-1.5 rounded-xl bg-panel border border-slate-700/80 text-xs text-slate-300 hover:text-white hover:border-indigo-500 transition";
-    btn.textContent = "Load older messages";
-    btn.onclick = async () => {
-      btn.disabled = true;
-      btn.textContent = "Loading...";
-      try {
-        await loadOlderMessages();
-      } catch (err) {
-        btn.disabled = false;
-        btn.textContent = `Retry (${err.message})`;
-      }
-    };
-    wrap.appendChild(btn);
-    box.appendChild(wrap);
+    const sentinel = document.createElement("div");
+    sentinel.id = "top-sentinel";
+    sentinel.className = "h-2 w-full shrink-0";
+    inner.appendChild(sentinel);
+    setupTopObserver(sentinel);
+  } else {
+    state.topObserver?.disconnect();
   }
 
-  for (const m of messages) {
+  const peerId = state.activeChat ? peerIdOf(state.activeChat) : null;
+  const peerReadAt = (peerId && state.activeChat?.readBy?.[peerId]) || 0;
+
+  messages.forEach((m, i) => {
+    const prev = i > 0 ? messages[i - 1] : null;
+    const isGrouped = Boolean(prev && prev.senderId === m.senderId && m.created_at - prev.created_at <= GROUP_WINDOW_MS);
     const mine = m.senderId === state.user.id;
+    const isNew = !state.renderedIds.has(m.id);
+    state.renderedIds.add(m.id);
+
     const row = document.createElement("div");
-    row.className = `flex ${mine ? "justify-end" : "justify-start"}`;
+    row.className = `group relative flex flex-col ${mine ? "items-end" : "items-start"} ${
+      i === 0 ? "" : isGrouped ? "mt-[3px]" : "mt-4"
+    } ${isNew ? "msg-enter" : ""}`;
+
+    const timeStr = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+    if (!isGrouped) {
+      const header = document.createElement("div");
+      header.className = `flex items-center gap-2 text-[11px] text-muted mb-1 px-1`;
+      header.innerHTML = `<span>@${escapeHtml(m.senderUsername || "user")}</span><span>${timeStr}</span>`;
+      row.appendChild(header);
+    }
+
+    const wrap = document.createElement("div");
+    wrap.className = `relative max-w-[85%] sm:max-w-[78%]`;
+
+    // Hover-only floating action pill
+    const actions = document.createElement("div");
+    actions.className = `hidden group-hover:flex items-center gap-0.5 absolute -top-3.5 ${
+      mine ? "right-2" : "left-2"
+    } z-10 bg-elevated border border-borderline rounded-full px-1.5 py-0.5 shadow-lg`;
+
+    for (const emoji of QUICK_EMOJIS) {
+      const eb = document.createElement("button");
+      eb.type = "button";
+      eb.className = "px-1 py-0.5 text-xs hover:scale-125 transition";
+      eb.textContent = emoji;
+      eb.onclick = () => toggleReaction(m, emoji);
+      actions.appendChild(eb);
+    }
+    const rb = document.createElement("button");
+    rb.type = "button";
+    rb.title = "Reply";
+    rb.className = "px-1.5 py-0.5 text-[11px] text-subtle hover:text-white transition border-l border-borderline ml-0.5";
+    rb.textContent = "↩";
+    rb.onclick = () => setReply(m);
+    actions.appendChild(rb);
+    wrap.appendChild(actions);
 
     const bubble = document.createElement("div");
-    bubble.className = `max-w-[82%] sm:max-w-lg rounded-2xl px-3.5 py-2.5 text-sm space-y-1.5 shadow-sm ${
-      mine ? "bg-indigo-600 text-white rounded-br-sm" : "bg-panel border border-slate-800/90 text-slate-100 rounded-bl-sm"
+    bubble.className = `rounded-2xl px-3.5 py-2 space-y-1.5 ${
+      mine
+        ? `bg-white text-black ${isGrouped ? "rounded-tr-md" : "rounded-br-sm"}`
+        : `bg-elevated border border-borderline text-white ${isGrouped ? "rounded-tl-md" : "rounded-bl-sm"}`
     }`;
 
-    const meta = document.createElement("div");
-    meta.className = `text-[11px] flex items-center justify-between gap-3 ${mine ? "text-indigo-200" : "text-slate-400"}`;
-    meta.innerHTML = `<span>@${escapeHtml(m.senderUsername || "user")}</span><span>${new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>`;
-    bubble.appendChild(meta);
+    if (m.replyTo) {
+      const rq = document.createElement("div");
+      rq.className = `border-l-2 border-accent pl-2 py-0.5 text-xs ${mine ? "text-black/70" : "text-subtle"}`;
+      rq.innerHTML = `<span class="font-medium text-accent">@${escapeHtml(m.replyTo.senderUsername || "user")}</span> <span class="truncate block">${escapeHtml(m.replyTo.text || "")}</span>`;
+      bubble.appendChild(rq);
+    }
 
     if (m.type === "image" && m.storagePath) {
       const img = document.createElement("img");
       img.className = "rounded-xl max-h-64 object-cover bg-surface";
       img.alt = m.fileName || "image";
-      img.onload = () => (box.scrollTop = box.scrollHeight);
+      img.onload = () => {
+        if (!preserveScroll) box.scrollTop = box.scrollHeight;
+      };
       fetchObjectBlobUrl(m.storagePath).then((u) => (img.src = u)).catch(() => {});
       bubble.appendChild(img);
     } else if (m.type === "audio" && m.storagePath) {
@@ -319,7 +569,7 @@ async function renderMessages(preserveScroll = false) {
     } else if (m.type === "file" && m.storagePath) {
       const link = document.createElement("button");
       link.type = "button";
-      link.className = "underline text-xs font-medium";
+      link.className = "underline text-xs font-medium text-accent";
       link.textContent = `Download ${m.fileName || "file"}`;
       link.onclick = async () => {
         const u = await fetchObjectBlobUrl(m.storagePath);
@@ -328,9 +578,9 @@ async function renderMessages(preserveScroll = false) {
       bubble.appendChild(link);
     } else if (m.type === "media_link" && m.mediaMeta) {
       const card = document.createElement("div");
-      card.className = "bg-surface/60 border border-slate-700/70 rounded-xl p-2.5 space-y-2";
+      card.className = "bg-surface border border-borderline rounded-xl p-2.5 space-y-2 text-white";
       card.innerHTML = `
-        <div class="text-xs font-semibold">${escapeHtml(m.mediaMeta.title || m.text)}</div>
+        <div class="text-xs font-medium">${escapeHtml(m.mediaMeta.title || m.text)}</div>
         <audio controls preload="none" src="${getMediaStreamUrl(m.mediaMeta.url, "audio")}" class="w-full"></audio>
       `;
       bubble.appendChild(card);
@@ -338,34 +588,80 @@ async function renderMessages(preserveScroll = false) {
 
     if (m.text) {
       const p = document.createElement("p");
-      p.className = "whitespace-pre-wrap break-words";
-      p.textContent = m.text;
+      p.className = "msg-text whitespace-pre-wrap";
+      renderTextWithLinks(p, m.text);
       bubble.appendChild(p);
+      if (m.type !== "media_link") attachLinkPreview(bubble, m.text);
+    }
 
+    // Footer inside bubble: hover timestamp (if grouped) + TTS + read receipt
+    const footer = document.createElement("div");
+    footer.className = `flex items-center justify-end gap-2 text-[10px] ${mine ? "text-black/50" : "text-muted"}`;
+
+    if (isGrouped) {
+      const hoverTime = document.createElement("span");
+      hoverTime.className = "opacity-0 group-hover:opacity-100 transition-opacity";
+      hoverTime.textContent = timeStr;
+      footer.appendChild(hoverTime);
+    }
+
+    if (m.text) {
       const ttsBtn = document.createElement("button");
       ttsBtn.type = "button";
       ttsBtn.title = "Listen (TTS)";
-      ttsBtn.className = `inline-flex items-center gap-1 text-[11px] opacity-70 hover:opacity-100 transition`;
-      ttsBtn.innerHTML = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07"/></svg>`;
+      ttsBtn.className = "opacity-0 group-hover:opacity-80 hover:!opacity-100 transition";
+      ttsBtn.innerHTML = `<svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07"/></svg>`;
       ttsBtn.onclick = async () => {
         ttsBtn.classList.add("animate-pulse");
         try {
           const url = await synthesizeSpeech(m.text);
           new Audio(url).play();
         } catch {
-          ttsBtn.classList.add("text-rose-400");
+          ttsBtn.classList.add("text-accent");
         } finally {
           ttsBtn.classList.remove("animate-pulse");
         }
       };
-      bubble.appendChild(ttsBtn);
+      footer.appendChild(ttsBtn);
     }
 
-    row.appendChild(bubble);
-    box.appendChild(row);
-  }
+    if (mine) {
+      const isRead = peerReadAt >= (m.created_at || 0);
+      const tick = document.createElement("span");
+      tick.className = isRead ? "text-accent font-semibold" : "text-muted";
+      tick.title = isRead ? "Read" : "Sent";
+      tick.textContent = isRead ? "✓✓" : "✓";
+      footer.appendChild(tick);
+    }
+
+    if (footer.children.length) bubble.appendChild(footer);
+    wrap.appendChild(bubble);
+
+    // Active reactions on bottom corner
+    const reactionEntries = Object.entries(m.reactions || {}).filter(([, users]) => Array.isArray(users) && users.length > 0);
+    if (reactionEntries.length) {
+      const bar = document.createElement("div");
+      bar.className = `flex flex-wrap gap-1 mt-1 ${mine ? "justify-end" : "justify-start"}`;
+      for (const [emoji, users] of reactionEntries) {
+        const mineReacted = users.includes(state.user.id);
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = `px-1.5 py-0.5 rounded-full text-[11px] bg-surface border transition ${
+          mineReacted ? "border-accent text-white" : "border-borderline text-subtle hover:border-subtle/50"
+        }`;
+        pill.textContent = `${emoji} ${users.length}`;
+        pill.onclick = () => toggleReaction(m, emoji);
+        bar.appendChild(pill);
+      }
+      wrap.appendChild(bar);
+    }
+
+    row.appendChild(wrap);
+    inner.appendChild(row);
+  });
+
   if (preserveScroll) {
-    box.scrollTop = box.scrollHeight - prevHeight;
+    box.scrollTop = prevTop + (box.scrollHeight - prevHeight);
   } else {
     requestAnimationFrame(() => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
   }
@@ -373,19 +669,22 @@ async function renderMessages(preserveScroll = false) {
 
 async function sendMessage(payload) {
   if (!state.activeChat) return;
-  const msg = await addDoc(`chats/${state.activeChat.id}/messages`, {
+  const body = {
     senderId: state.user.id,
     senderUsername: state.profile.username,
     ...payload,
-  });
+  };
+  if (state.replyTo) {
+    body.replyTo = state.replyTo;
+    clearReply();
+  }
+  const msg = await addDoc(`chats/${state.activeChat.id}/messages`, body);
   await patchDoc("chats", state.activeChat.id, {
     lastMessage: payload.text || `[${payload.type}]`,
+    lastSenderId: state.user.id,
   });
+  markChatRead(state.activeChat);
   return msg;
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
 $("tab-signin").onclick = () => setAuthMode("signin");
@@ -460,9 +759,47 @@ function clearTyping(chatId = state.activeChat?.id) {
   if (chatId) presenceClear(`typing:${chatId}`).catch(() => {});
 }
 
-$("message-input").onfocus = notifyTyping;
-$("message-input").oninput = notifyTyping;
-$("message-input").onblur = () => clearTyping();
+const msgInput = $("message-input");
+msgInput.onfocus = notifyTyping;
+msgInput.onblur = () => clearTyping();
+msgInput.oninput = () => {
+  resizeTextarea();
+  updateSendButton();
+  if (state.activeChat) {
+    localStorage.setItem(draftKey(state.activeChat.id), msgInput.value);
+  }
+  notifyTyping();
+};
+msgInput.onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    $("message-form").requestSubmit();
+  }
+};
+
+$("cancel-reply-btn").onclick = clearReply;
+
+// Global search shortcut: / or Cmd+K / Ctrl+K
+document.addEventListener("keydown", (e) => {
+  if ($("chat-view").classList.contains("hidden")) return;
+  const tag = document.activeElement?.tagName;
+  const inField = tag === "INPUT" || tag === "TEXTAREA";
+  if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !inField)) {
+    e.preventDefault();
+    $("user-search-input").focus();
+  }
+});
+
+// + attachment popover
+$("plus-btn").onclick = (e) => {
+  e.stopPropagation();
+  $("attach-menu").classList.toggle("hidden");
+};
+document.addEventListener("click", (e) => {
+  if (!$("attach-menu").contains(e.target) && e.target !== $("plus-btn")) {
+    $("attach-menu").classList.add("hidden");
+  }
+});
 
 async function updateUserSuggestions(showAllWhenEmpty = false) {
   const q = normalizeUsername($("user-search-input").value);
@@ -480,14 +817,14 @@ async function updateUserSuggestions(showAllWhenEmpty = false) {
   );
   resBox.classList.remove("hidden");
   if (!matches.length) {
-    resBox.innerHTML = `<p class="text-xs text-slate-500 px-2 py-1">No users found for @${escapeHtml(q)}</p>`;
+    resBox.innerHTML = `<p class="text-xs text-muted px-2 py-1">No users found for @${escapeHtml(q)}</p>`;
     return;
   }
   for (const p of matches.slice(0, 12)) {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "w-full text-left px-2.5 py-1.5 rounded-lg bg-surface hover:bg-elevated text-xs flex justify-between items-center";
-    b.innerHTML = `<span class="text-white font-medium">${escapeHtml(p.displayName || p.username)}</span><span class="text-indigo-400">@${escapeHtml(p.username)}</span>`;
+    b.className = "w-full text-left px-2.5 py-1.5 rounded-lg bg-surface hover:bg-elevated text-xs flex justify-between items-center transition";
+    b.innerHTML = `<span class="text-white font-medium">${escapeHtml(p.displayName || p.username)}</span><span class="text-accent">@${escapeHtml(p.username)}</span>`;
     b.onclick = () => startOrOpenDm(p);
     resBox.appendChild(b);
   }
@@ -501,26 +838,31 @@ $("user-search-input").oninput = () => updateUserSuggestions(true);
 
 $("message-form").onsubmit = async (e) => {
   e.preventDefault();
-  const input = $("message-input");
-  const text = input.value.trim();
+  const text = msgInput.value.trim();
   if (!text) return;
   const st = $("composer-status");
-  input.disabled = true;
+  msgInput.disabled = true;
   try {
     clearTyping();
     await sendMessage({ type: "text", text });
-    input.value = "";
+    msgInput.value = "";
+    if (state.activeChat) localStorage.removeItem(draftKey(state.activeChat.id));
+    resizeTextarea();
+    updateSendButton();
     st.classList.add("hidden");
   } catch (err) {
     st.textContent = `Send failed: ${err.message}`;
     st.classList.remove("hidden");
   } finally {
-    input.disabled = false;
-    input.focus();
+    msgInput.disabled = false;
+    msgInput.focus();
   }
 };
 
-$("attach-btn").onclick = () => $("file-input").click();
+$("attach-btn").onclick = () => {
+  $("attach-menu").classList.add("hidden");
+  $("file-input").click();
+};
 $("file-input").onchange = async (e) => {
   const file = e.target.files?.[0];
   if (!file || !state.activeChat) return;
@@ -543,10 +885,12 @@ $("file-input").onchange = async (e) => {
 
 $("voice-btn").onclick = async () => {
   if (!state.activeChat) return;
+  $("attach-menu").classList.add("hidden");
   const st = $("composer-status");
   if (state.recorder && state.recorder.state === "recording") {
     state.recorder.stop();
-    $("voice-btn").classList.remove("text-rose-400", "border-rose-500");
+    $("voice-label").textContent = "Record Voice (STT)";
+    $("plus-btn").classList.remove("border-accent", "text-accent");
     return;
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -571,13 +915,15 @@ $("voice-btn").onclick = async () => {
     }
   };
   state.recorder.start();
-  $("voice-btn").classList.add("text-rose-400", "border-rose-500");
-  st.textContent = "Recording voice note... tap mic again to stop.";
+  $("voice-label").textContent = "Stop Recording";
+  $("plus-btn").classList.add("border-accent", "text-accent");
+  st.textContent = "Recording voice note... open + menu to stop.";
   st.classList.remove("hidden");
 };
 
 $("media-link-btn").onclick = async () => {
   if (!state.activeChat) return;
+  $("attach-menu").classList.add("hidden");
   const url = prompt("Paste a media URL to process via the Phone Media Server:");
   if (!url) return;
   const st = $("composer-status");
