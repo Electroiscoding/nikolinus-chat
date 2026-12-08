@@ -504,6 +504,57 @@ function renderMessageReactions(wrap, m, mine) {
   wrap.appendChild(bar);
 }
 
+function attachSwipeReply(row, wrap, m) {
+  let startX = 0;
+  let startY = 0;
+  let shift = 0;
+  let swiping = false;
+  let indicator = null;
+
+  row.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) return;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    shift = 0;
+    swiping = false;
+    wrap.style.transition = "none";
+  }, { passive: true });
+
+  row.addEventListener("touchmove", (e) => {
+    if (e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - startX;
+    const dy = e.touches[0].clientY - startY;
+    if (!swiping) {
+      if (dx > 8 && Math.abs(dx) > Math.abs(dy) * 1.4) swiping = true;
+      else return;
+    }
+    shift = Math.min(60, Math.max(0, dx * 0.65));
+    wrap.style.transform = `translate3d(${shift}px, 0, 0)`;
+    if (!indicator) {
+      indicator = document.createElement("span");
+      indicator.className = "absolute left-0 top-1/2 -translate-y-1/2 text-accent text-sm font-semibold pointer-events-none transition-opacity";
+      indicator.textContent = "↩";
+      row.appendChild(indicator);
+    }
+    indicator.style.opacity = String(Math.min(1, shift / 44));
+  }, { passive: true });
+
+  const reset = () => {
+    if (swiping && shift >= 44) {
+      navigator.vibrate?.(12);
+      setReply(m);
+    }
+    wrap.style.transition = "transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1)";
+    wrap.style.transform = "translate3d(0, 0, 0)";
+    indicator?.remove();
+    indicator = null;
+    swiping = false;
+    shift = 0;
+  };
+  row.addEventListener("touchend", reset, { passive: true });
+  row.addEventListener("touchcancel", reset, { passive: true });
+}
+
 function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
   const box = $("messages-box");
   const mine = m.senderId === state.user.id;
@@ -527,6 +578,7 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
   const wrap = document.createElement("div");
   wrap.dataset.role = "wrap";
   wrap.className = "relative max-w-[85%] sm:max-w-[78%]";
+  attachSwipeReply(row, wrap, m);
 
   const actions = document.createElement("div");
   actions.className = `opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto flex items-center gap-0.5 absolute -top-3.5 ${
