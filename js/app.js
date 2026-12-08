@@ -655,8 +655,15 @@ const msgTime = (m) => new Date(m.created_at ?? m.createdAt ?? 0).getTime();
 
 function normalizeMessages(older, latest, optimistic = []) {
   const byId = new Map();
-  for (const m of [...older, ...latest, ...optimistic]) {
+  const confirmedClientIds = new Set();
+  for (const m of [...older, ...latest]) {
     if (m?.id) byId.set(m.id, m);
+    if (m?.clientId) confirmedClientIds.add(m.clientId);
+  }
+  for (const m of optimistic) {
+    if (m?.id && !confirmedClientIds.has(m.id) && !byId.has(m.id)) {
+      byId.set(m.id, m);
+    }
   }
   return Array.from(byId.values()).sort((a, b) => msgTime(a) - msgTime(b));
 }
@@ -761,7 +768,16 @@ function renderMessages() {
     const prev = i > 0 ? messages[i - 1] : null;
     const isGrouped = Boolean(prev && prev.senderId === m.senderId && msgTime(m) - msgTime(prev) <= GROUP_WINDOW_MS);
     const mine = m.senderId === state.user.id;
-    const existing = inner.querySelector(`[data-msg-id="${CSS.escape(m.id)}"]`);
+    let existing = inner.querySelector(`[data-msg-id="${CSS.escape(m.id)}"]`);
+    if (!existing && m.clientId) {
+      const optEl = inner.querySelector(`[data-msg-id="${CSS.escape(m.clientId)}"]`);
+      if (optEl) {
+        optEl.dataset.msgId = m.id;
+        state.optimisticMessages = state.optimisticMessages.filter((o) => o.id !== m.clientId);
+        if (state.lastBottomMsgId === m.clientId) state.lastBottomMsgId = m.id;
+        existing = optEl;
+      }
+    }
 
     if (existing) {
       if (!m._optimistic) existing.classList.remove("opacity-75");
@@ -1009,15 +1025,18 @@ $("message-form").onsubmit = async (e) => {
   renderMessages();
 
   try {
-    const saved = await sendMessage({ type: "text", text });
+    const saved = await sendMessage({ type: "text", text, clientId: tempId });
     state.optimisticMessages = state.optimisticMessages.filter((m) => m.id !== tempId);
-    const el = $("messages-inner").querySelector(`[data-msg-id="${CSS.escape(tempId)}"]`);
-    if (el && saved?.id) {
-      el.dataset.msgId = saved.id;
-      el.classList.remove("opacity-75");
+    const alreadyConfirmed = saved?.id && $("messages-inner").querySelector(`[data-msg-id="${CSS.escape(saved.id)}"]`);
+    const optEl = $("messages-inner").querySelector(`[data-msg-id="${CSS.escape(tempId)}"]`);
+    if (alreadyConfirmed && optEl && optEl !== alreadyConfirmed) {
+      optEl.remove();
+    } else if (optEl && saved?.id) {
+      optEl.dataset.msgId = saved.id;
+      optEl.classList.remove("opacity-75");
       state.renderedIds.add(saved.id);
       if (state.lastBottomMsgId === tempId) state.lastBottomMsgId = saved.id;
-      const tick = el.querySelector('[data-role="read-tick"]');
+      const tick = optEl.querySelector('[data-role="read-tick"]');
       if (tick) {
         tick.textContent = "✓";
         tick.title = "Sent";
