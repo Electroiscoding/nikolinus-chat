@@ -467,6 +467,177 @@ async function toggleReaction(msg, emoji) {
   await patchDoc(`chats/${state.activeChat.id}/messages`, msg.id, { reactions }).catch(() => {});
 }
 
+function renderMessageReactions(wrap, m, mine) {
+  wrap.querySelector('[data-role="reactions"]')?.remove();
+  const reactionEntries = Object.entries(m.reactions || {}).filter(([, users]) => Array.isArray(users) && users.length > 0);
+  if (!reactionEntries.length) return;
+  const bar = document.createElement("div");
+  bar.dataset.role = "reactions";
+  bar.className = `flex flex-wrap gap-1 mt-1 ${mine ? "justify-end" : "justify-start"}`;
+  for (const [emoji, users] of reactionEntries) {
+    const mineReacted = users.includes(state.user.id);
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = `px-1.5 py-0.5 rounded-full text-[11px] bg-surface border active:scale-95 transition ${
+      mineReacted ? "border-accent text-white" : "border-borderline text-subtle hover:border-subtle/50"
+    }`;
+    pill.textContent = `${emoji} ${users.length}`;
+    pill.onclick = () => toggleReaction(m, emoji);
+    bar.appendChild(pill);
+  }
+  wrap.appendChild(bar);
+}
+
+function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
+  const box = $("messages-box");
+  const mine = m.senderId === state.user.id;
+  const row = document.createElement("div");
+  row.dataset.msgId = m.id;
+  row.className = `group relative flex flex-col ${mine ? "items-end" : "items-start"} ${
+    isFirst ? "" : isGrouped ? "mt-[3px]" : "mt-4"
+  } ${animate ? "msg-enter" : ""}`;
+
+  const timeStr = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  if (!isGrouped) {
+    const header = document.createElement("div");
+    header.className = "flex items-center gap-2 text-[11px] text-muted mb-1 px-1";
+    header.innerHTML = `<span>@${escapeHtml(m.senderUsername || "user")}</span><span>${timeStr}</span>`;
+    row.appendChild(header);
+  }
+
+  const wrap = document.createElement("div");
+  wrap.dataset.role = "wrap";
+  wrap.className = "relative max-w-[85%] sm:max-w-[78%]";
+
+  const actions = document.createElement("div");
+  actions.className = `opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto flex items-center gap-0.5 absolute -top-3.5 ${
+    mine ? "right-2" : "left-2"
+  } z-10 bg-elevated border border-borderline rounded-full px-1.5 py-0.5 shadow-lg transition-opacity duration-150`;
+
+  for (const emoji of QUICK_EMOJIS) {
+    const eb = document.createElement("button");
+    eb.type = "button";
+    eb.className = "px-1 py-0.5 text-xs hover:scale-125 active:scale-95 transition";
+    eb.textContent = emoji;
+    eb.onclick = () => toggleReaction(m, emoji);
+    actions.appendChild(eb);
+  }
+  const rb = document.createElement("button");
+  rb.type = "button";
+  rb.title = "Reply";
+  rb.className = "px-1.5 py-0.5 text-[11px] text-subtle hover:text-white transition border-l border-borderline ml-0.5";
+  rb.textContent = "↩";
+  rb.onclick = () => setReply(m);
+  actions.appendChild(rb);
+  wrap.appendChild(actions);
+
+  const bubble = document.createElement("div");
+  bubble.className = `rounded-2xl px-3.5 py-2 space-y-1.5 ${
+    mine
+      ? `bg-white text-black ${isGrouped ? "rounded-tr-md" : "rounded-br-sm"}`
+      : `bg-elevated border border-borderline text-white ${isGrouped ? "rounded-tl-md" : "rounded-bl-sm"}`
+  }`;
+
+  if (m.replyTo) {
+    const rq = document.createElement("div");
+    rq.className = `border-l-2 border-accent pl-2 py-0.5 text-xs ${mine ? "text-black/70" : "text-subtle"}`;
+    rq.innerHTML = `<span class="font-medium text-accent">@${escapeHtml(m.replyTo.senderUsername || "user")}</span> <span class="truncate block">${escapeHtml(m.replyTo.text || "")}</span>`;
+    bubble.appendChild(rq);
+  }
+
+  if (m.type === "image" && m.storagePath) {
+    const img = document.createElement("img");
+    img.className = "rounded-xl max-h-64 object-cover bg-surface";
+    img.alt = m.fileName || "image";
+    img.onload = () => {
+      if (box.scrollHeight - box.scrollTop - box.clientHeight < 220) {
+        box.scrollTop = box.scrollHeight;
+      }
+    };
+    fetchObjectBlobUrl(m.storagePath).then((u) => (img.src = u)).catch(() => {});
+    bubble.appendChild(img);
+  } else if (m.type === "audio" && m.storagePath) {
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.className = "max-w-xs";
+    fetchObjectBlobUrl(m.storagePath).then((u) => (audio.src = u)).catch(() => {});
+    bubble.appendChild(audio);
+  } else if (m.type === "file" && m.storagePath) {
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "underline text-xs font-medium text-accent";
+    link.textContent = `Download ${m.fileName || "file"}`;
+    link.onclick = async () => {
+      const u = await fetchObjectBlobUrl(m.storagePath);
+      window.open(u, "_blank");
+    };
+    bubble.appendChild(link);
+  } else if (m.type === "media_link" && m.mediaMeta) {
+    const card = document.createElement("div");
+    card.className = "bg-surface border border-borderline rounded-xl p-2.5 space-y-2 text-white";
+    card.innerHTML = `
+      <div class="text-xs font-medium">${escapeHtml(m.mediaMeta.title || m.text)}</div>
+      <audio controls preload="none" src="${getMediaStreamUrl(m.mediaMeta.url, "audio")}" class="w-full"></audio>
+    `;
+    bubble.appendChild(card);
+  }
+
+  if (m.text) {
+    const p = document.createElement("p");
+    p.className = "msg-text whitespace-pre-wrap";
+    renderTextWithLinks(p, m.text);
+    bubble.appendChild(p);
+    if (m.type !== "media_link") attachLinkPreview(bubble, m.text);
+  }
+
+  const footer = document.createElement("div");
+  footer.className = `flex items-center justify-end gap-2 text-[10px] ${mine ? "text-black/50" : "text-muted"}`;
+
+  if (isGrouped) {
+    const hoverTime = document.createElement("span");
+    hoverTime.className = "opacity-0 group-hover:opacity-100 transition-opacity";
+    hoverTime.textContent = timeStr;
+    footer.appendChild(hoverTime);
+  }
+
+  if (m.text) {
+    const ttsBtn = document.createElement("button");
+    ttsBtn.type = "button";
+    ttsBtn.title = "Listen (TTS)";
+    ttsBtn.className = "opacity-0 group-hover:opacity-80 hover:!opacity-100 transition";
+    ttsBtn.innerHTML = `<svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07"/></svg>`;
+    ttsBtn.onclick = async () => {
+      ttsBtn.classList.add("animate-pulse");
+      try {
+        const url = await synthesizeSpeech(m.text);
+        new Audio(url).play();
+      } catch {
+        ttsBtn.classList.add("text-accent");
+      } finally {
+        ttsBtn.classList.remove("animate-pulse");
+      }
+    };
+    footer.appendChild(ttsBtn);
+  }
+
+  if (mine) {
+    const isRead = peerReadAt >= (m.created_at || 0);
+    const tick = document.createElement("span");
+    tick.dataset.role = "read-tick";
+    tick.className = isRead ? "text-accent font-semibold transition-colors duration-150" : "text-muted transition-colors duration-150";
+    tick.title = isRead ? "Read" : "Sent";
+    tick.textContent = isRead ? "✓✓" : "✓";
+    footer.appendChild(tick);
+  }
+
+  if (footer.children.length) bubble.appendChild(footer);
+  wrap.appendChild(bubble);
+  renderMessageReactions(wrap, m, mine);
+  row.appendChild(wrap);
+  return row;
+}
+
 function renderMessages(scrollMode = "auto") {
   if (state.loadingMessages) return;
   const box = $("messages-box");
@@ -482,220 +653,91 @@ function renderMessages(scrollMode = "auto") {
   const sentByMe = Boolean(appended && lastMsg.senderId === state.user.id);
   state.lastBottomMsgId = lastMsg?.id || null;
 
-  state.topObserver?.disconnect();
-  inner.innerHTML = "";
-
   if (!messages.length) {
+    state.topObserver?.disconnect();
     inner.innerHTML = `<div class="flex-1 flex items-center justify-center text-sm text-muted">Say hello to start the conversation.</div>`;
     return;
   }
 
-  let topSentinel = null;
-  if (state.hasMoreOlder) {
+  if (scrollMode === "snap" || state.needsInitialSnap) {
+    state.topObserver?.disconnect();
+    inner.innerHTML = "";
+  } else {
+    const placeholder = inner.querySelector(".flex-1.flex.items-center");
+    if (placeholder) placeholder.remove();
+  }
+
+  let topSentinel = inner.querySelector("#top-sentinel");
+  if (state.hasMoreOlder && !topSentinel) {
     topSentinel = document.createElement("div");
     topSentinel.id = "top-sentinel";
     topSentinel.className = "h-2 w-full shrink-0";
-    inner.appendChild(topSentinel);
+    inner.prepend(topSentinel);
+  } else if (!state.hasMoreOlder && topSentinel) {
+    state.topObserver?.disconnect();
+    topSentinel.remove();
+    topSentinel = null;
   }
 
   const peerId = state.activeChat ? peerIdOf(state.activeChat) : null;
   const peerReadAt = (peerId && state.activeChat?.readBy?.[peerId]) || 0;
+  const animateNew = scrollMode === "auto" && !state.needsInitialSnap;
+  const firstExisting = inner.querySelector("[data-msg-id]");
+  const prependFrag = scrollMode === "prepend" ? document.createDocumentFragment() : null;
 
   messages.forEach((m, i) => {
     const prev = i > 0 ? messages[i - 1] : null;
     const isGrouped = Boolean(prev && prev.senderId === m.senderId && m.created_at - prev.created_at <= GROUP_WINDOW_MS);
     const mine = m.senderId === state.user.id;
-    const isNew = !state.renderedIds.has(m.id);
-    state.renderedIds.add(m.id);
+    const existing = inner.querySelector(`[data-msg-id="${CSS.escape(m.id)}"]`);
 
-    const row = document.createElement("div");
-    row.className = `group relative flex flex-col ${mine ? "items-end" : "items-start"} ${
-      i === 0 ? "" : isGrouped ? "mt-[3px]" : "mt-4"
-    } ${isNew ? "msg-enter" : ""}`;
-
-    const timeStr = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
-    if (!isGrouped) {
-      const header = document.createElement("div");
-      header.className = `flex items-center gap-2 text-[11px] text-muted mb-1 px-1`;
-      header.innerHTML = `<span>@${escapeHtml(m.senderUsername || "user")}</span><span>${timeStr}</span>`;
-      row.appendChild(header);
-    }
-
-    const wrap = document.createElement("div");
-    wrap.className = `relative max-w-[85%] sm:max-w-[78%]`;
-
-    // Hover-only floating action pill
-    const actions = document.createElement("div");
-    actions.className = `hidden group-hover:flex items-center gap-0.5 absolute -top-3.5 ${
-      mine ? "right-2" : "left-2"
-    } z-10 bg-elevated border border-borderline rounded-full px-1.5 py-0.5 shadow-lg`;
-
-    for (const emoji of QUICK_EMOJIS) {
-      const eb = document.createElement("button");
-      eb.type = "button";
-      eb.className = "px-1 py-0.5 text-xs hover:scale-125 transition";
-      eb.textContent = emoji;
-      eb.onclick = () => toggleReaction(m, emoji);
-      actions.appendChild(eb);
-    }
-    const rb = document.createElement("button");
-    rb.type = "button";
-    rb.title = "Reply";
-    rb.className = "px-1.5 py-0.5 text-[11px] text-subtle hover:text-white transition border-l border-borderline ml-0.5";
-    rb.textContent = "↩";
-    rb.onclick = () => setReply(m);
-    actions.appendChild(rb);
-    wrap.appendChild(actions);
-
-    const bubble = document.createElement("div");
-    bubble.className = `rounded-2xl px-3.5 py-2 space-y-1.5 ${
-      mine
-        ? `bg-white text-black ${isGrouped ? "rounded-tr-md" : "rounded-br-sm"}`
-        : `bg-elevated border border-borderline text-white ${isGrouped ? "rounded-tl-md" : "rounded-bl-sm"}`
-    }`;
-
-    if (m.replyTo) {
-      const rq = document.createElement("div");
-      rq.className = `border-l-2 border-accent pl-2 py-0.5 text-xs ${mine ? "text-black/70" : "text-subtle"}`;
-      rq.innerHTML = `<span class="font-medium text-accent">@${escapeHtml(m.replyTo.senderUsername || "user")}</span> <span class="truncate block">${escapeHtml(m.replyTo.text || "")}</span>`;
-      bubble.appendChild(rq);
-    }
-
-    if (m.type === "image" && m.storagePath) {
-      const img = document.createElement("img");
-      img.className = "rounded-xl max-h-64 object-cover bg-surface";
-      img.alt = m.fileName || "image";
-      img.onload = () => {
-        if (box.scrollHeight - box.scrollTop - box.clientHeight < 220) {
-          box.scrollTop = box.scrollHeight;
+    if (existing) {
+      const wrap = existing.querySelector('[data-role="wrap"]');
+      if (wrap) renderMessageReactions(wrap, m, mine);
+      if (mine) {
+        const tick = existing.querySelector('[data-role="read-tick"]');
+        if (tick) {
+          const isRead = peerReadAt >= (m.created_at || 0);
+          tick.className = isRead ? "text-accent font-semibold transition-colors duration-150" : "text-muted transition-colors duration-150";
+          tick.title = isRead ? "Read" : "Sent";
+          tick.textContent = isRead ? "✓✓" : "✓";
         }
-      };
-      fetchObjectBlobUrl(m.storagePath).then((u) => (img.src = u)).catch(() => {});
-      bubble.appendChild(img);
-    } else if (m.type === "audio" && m.storagePath) {
-      const audio = document.createElement("audio");
-      audio.controls = true;
-      audio.className = "max-w-xs";
-      fetchObjectBlobUrl(m.storagePath).then((u) => (audio.src = u)).catch(() => {});
-      bubble.appendChild(audio);
-    } else if (m.type === "file" && m.storagePath) {
-      const link = document.createElement("button");
-      link.type = "button";
-      link.className = "underline text-xs font-medium text-accent";
-      link.textContent = `Download ${m.fileName || "file"}`;
-      link.onclick = async () => {
-        const u = await fetchObjectBlobUrl(m.storagePath);
-        window.open(u, "_blank");
-      };
-      bubble.appendChild(link);
-    } else if (m.type === "media_link" && m.mediaMeta) {
-      const card = document.createElement("div");
-      card.className = "bg-surface border border-borderline rounded-xl p-2.5 space-y-2 text-white";
-      card.innerHTML = `
-        <div class="text-xs font-medium">${escapeHtml(m.mediaMeta.title || m.text)}</div>
-        <audio controls preload="none" src="${getMediaStreamUrl(m.mediaMeta.url, "audio")}" class="w-full"></audio>
-      `;
-      bubble.appendChild(card);
-    }
-
-    if (m.text) {
-      const p = document.createElement("p");
-      p.className = "msg-text whitespace-pre-wrap";
-      renderTextWithLinks(p, m.text);
-      bubble.appendChild(p);
-      if (m.type !== "media_link") attachLinkPreview(bubble, m.text);
-    }
-
-    // Footer inside bubble: hover timestamp (if grouped) + TTS + read receipt
-    const footer = document.createElement("div");
-    footer.className = `flex items-center justify-end gap-2 text-[10px] ${mine ? "text-black/50" : "text-muted"}`;
-
-    if (isGrouped) {
-      const hoverTime = document.createElement("span");
-      hoverTime.className = "opacity-0 group-hover:opacity-100 transition-opacity";
-      hoverTime.textContent = timeStr;
-      footer.appendChild(hoverTime);
-    }
-
-    if (m.text) {
-      const ttsBtn = document.createElement("button");
-      ttsBtn.type = "button";
-      ttsBtn.title = "Listen (TTS)";
-      ttsBtn.className = "opacity-0 group-hover:opacity-80 hover:!opacity-100 transition";
-      ttsBtn.innerHTML = `<svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07"/></svg>`;
-      ttsBtn.onclick = async () => {
-        ttsBtn.classList.add("animate-pulse");
-        try {
-          const url = await synthesizeSpeech(m.text);
-          new Audio(url).play();
-        } catch {
-          ttsBtn.classList.add("text-accent");
-        } finally {
-          ttsBtn.classList.remove("animate-pulse");
-        }
-      };
-      footer.appendChild(ttsBtn);
-    }
-
-    if (mine) {
-      const isRead = peerReadAt >= (m.created_at || 0);
-      const tick = document.createElement("span");
-      tick.className = isRead ? "text-accent font-semibold" : "text-muted";
-      tick.title = isRead ? "Read" : "Sent";
-      tick.textContent = isRead ? "✓✓" : "✓";
-      footer.appendChild(tick);
-    }
-
-    if (footer.children.length) bubble.appendChild(footer);
-    wrap.appendChild(bubble);
-
-    // Active reactions on bottom corner
-    const reactionEntries = Object.entries(m.reactions || {}).filter(([, users]) => Array.isArray(users) && users.length > 0);
-    if (reactionEntries.length) {
-      const bar = document.createElement("div");
-      bar.className = `flex flex-wrap gap-1 mt-1 ${mine ? "justify-end" : "justify-start"}`;
-      for (const [emoji, users] of reactionEntries) {
-        const mineReacted = users.includes(state.user.id);
-        const pill = document.createElement("button");
-        pill.type = "button";
-        pill.className = `px-1.5 py-0.5 rounded-full text-[11px] bg-surface border transition ${
-          mineReacted ? "border-accent text-white" : "border-borderline text-subtle hover:border-subtle/50"
-        }`;
-        pill.textContent = `${emoji} ${users.length}`;
-        pill.onclick = () => toggleReaction(m, emoji);
-        bar.appendChild(pill);
       }
-      wrap.appendChild(bar);
+      state.renderedIds.add(m.id);
+      return;
     }
 
-    row.appendChild(wrap);
-    inner.appendChild(row);
+    const shouldAnimate = animateNew && !state.renderedIds.has(m.id);
+    state.renderedIds.add(m.id);
+    const row = buildMessageRow(m, i === 0, isGrouped, peerReadAt, shouldAnimate);
+    if (prependFrag) prependFrag.appendChild(row);
+    else inner.appendChild(row);
   });
+
+  if (prependFrag && prependFrag.childNodes.length) {
+    if (firstExisting) inner.insertBefore(prependFrag, firstExisting);
+    else inner.appendChild(prependFrag);
+  }
 
   if (scrollMode === "snap" || state.needsInitialSnap) {
     state.needsInitialSnap = false;
     box.scrollTop = box.scrollHeight;
     $("new-msg-wrap").classList.add("hidden");
+    requestAnimationFrame(() => {
+      box.scrollTop = box.scrollHeight;
+      if (topSentinel) setupTopObserver(topSentinel);
+    });
   } else if (scrollMode === "prepend") {
-    box.scrollTop = box.scrollHeight - prevHeight;
-  } else if (scrollMode === "preserve") {
-    box.scrollTop = prevTop;
+    box.scrollTop = prevTop + (box.scrollHeight - prevHeight);
+    if (topSentinel) setupTopObserver(topSentinel);
   } else if (appended) {
     if (sentByMe || isNearBottom) {
-      box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+      requestAnimationFrame(() => box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }));
       $("new-msg-wrap").classList.add("hidden");
     } else {
-      box.scrollTop = prevTop;
       $("new-msg-wrap").classList.remove("hidden");
     }
-  } else if (isNearBottom) {
-    box.scrollTop = box.scrollHeight;
-  } else {
-    box.scrollTop = prevTop;
   }
-
-  if (topSentinel) setupTopObserver(topSentinel);
 }
 
 $("new-msg-pill").onclick = () => {
