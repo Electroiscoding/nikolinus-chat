@@ -546,13 +546,13 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
   const bubble = document.createElement("div");
   bubble.className = `rounded-2xl px-3.5 py-2 space-y-1.5 ${
     mine
-      ? `bg-white text-black ${isGrouped ? "rounded-tr-md" : "rounded-br-sm"}`
+      ? `bg-[#1E1610] border border-[#3A2516] text-white ${isGrouped ? "rounded-tr-md" : "rounded-br-sm"}`
       : `bg-elevated border border-borderline text-white ${isGrouped ? "rounded-tl-md" : "rounded-bl-sm"}`
   }`;
 
   if (m.replyTo) {
     const rq = document.createElement("div");
-    rq.className = `border-l-2 border-accent pl-2 py-0.5 text-xs ${mine ? "text-black/70" : "text-subtle"}`;
+    rq.className = "border-l-2 border-accent pl-2 py-0.5 text-xs text-subtle";
     rq.innerHTML = `<span class="font-medium text-accent">@${escapeHtml(m.replyTo.senderUsername || "user")}</span> <span class="truncate block">${escapeHtml(m.replyTo.text || "")}</span>`;
     bubble.appendChild(rq);
   }
@@ -598,7 +598,7 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
   }
 
   const footer = document.createElement("div");
-  footer.className = `flex items-center justify-end gap-2 text-[10px] ${mine ? "text-black/50" : "text-muted"}`;
+  footer.className = "flex items-center justify-end gap-2 text-[10px] text-muted";
 
   if (isGrouped) {
     const hoverTime = document.createElement("span");
