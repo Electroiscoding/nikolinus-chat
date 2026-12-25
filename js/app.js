@@ -1,12 +1,11 @@
 import { getMe, signIn, signOut, signUp } from "./services/auth.js";
-import { addDoc, getDoc, patchDoc, presenceClear, presenceSet, presenceWatch, putDoc, queryDocs, watchQuery } from "./services/db.js";
+import { addDoc, deleteDoc, getDoc, patchDoc, presenceClear, presenceSet, presenceWatch, putDoc, queryDocs, watchQuery } from "./services/db.js";
 import { getSession } from "./services/http.js";
-import { extractMediaInfo, getMediaStreamUrl, synthesizeSpeech, transcribeAudio } from "./services/media.js";
+import { extractMediaInfo, getMediaStreamUrl, transcribeAudio } from "./services/media.js";
 import { fetchMediaBlobUrl, uploadFileSmart, uploadObject } from "./services/storage.js";
 
 const $ = (id) => document.getElementById(id);
 const GROUP_WINDOW_MS = 3 * 60 * 1000;
-const QUICK_EMOJIS = ["👍", "❤️", "😂", "🔥"];
 const URL_REGEX = /(https?:\/\/[^\s<]+)/g;
 
 const state = {
@@ -39,6 +38,7 @@ const state = {
   topObserver: null,
   renderedIds: new Set(),
   replyTo: null,
+  editingMsg: null,
   linkPreviewCache: new Map(),
 };
 
@@ -286,11 +286,13 @@ function updateSendButton() {
 
 function clearReply() {
   state.replyTo = null;
+  state.editingMsg = null;
   $("reply-preview").classList.add("hidden");
   $("reply-preview").classList.remove("flex");
 }
 
 function setReply(msg) {
+  state.editingMsg = null;
   state.replyTo = {
     id: msg.id,
     senderUsername: msg.senderUsername || "user",
@@ -301,6 +303,56 @@ function setReply(msg) {
   $("reply-preview").classList.remove("hidden");
   $("reply-preview").classList.add("flex");
   $("message-input").focus();
+}
+
+function startEditMessage(msg) {
+  state.replyTo = null;
+  state.editingMsg = msg;
+  $("reply-author").textContent = "Editing message";
+  $("reply-snippet").textContent = msg.text || "";
+  $("reply-preview").classList.remove("hidden");
+  $("reply-preview").classList.add("flex");
+  const input = $("message-input");
+  input.value = msg.text || "";
+  resizeTextarea();
+  updateSendButton();
+  input.focus();
+}
+
+async function deleteMessageById(msg) {
+  if (!state.activeChat || !msg?.id) return;
+  const chatId = state.activeChat.id;
+  state.olderMessages = state.olderMessages.filter((m) => m.id !== msg.id);
+  state.latestMessages = state.latestMessages.filter((m) => m.id !== msg.id);
+  $("messages-inner").querySelector(`[data-msg-id="${CSS.escape(msg.id)}"]`)?.remove();
+  await deleteDoc(`chats/${chatId}/messages`, msg.id).catch(() => {});
+  const remaining = normalizeMessages(state.olderMessages, state.latestMessages);
+  const last = remaining[remaining.length - 1];
+  await patchDoc("chats", chatId, {
+    lastMessage: last ? (last.text || `[${last.type}]`) : "",
+    lastSenderId: last ? last.senderId : "",
+  }).catch(() => {});
+}
+
+async function scrollToMessage(targetId) {
+  if (!targetId) return;
+  const box = $("messages-box");
+  const inner = $("messages-inner");
+  let el = inner.querySelector(`[data-msg-id="${CSS.escape(targetId)}"]`);
+  let tries = 0;
+  while (!el && state.hasMoreOlder && tries < 6) {
+    tries++;
+    await loadOlderMessages();
+    el = inner.querySelector(`[data-msg-id="${CSS.escape(targetId)}"]`);
+  }
+  if (!el) return;
+  const targetTop = Math.max(0, el.offsetTop - Math.floor(box.clientHeight * 0.35));
+  box.scrollTo({ top: targetTop, behavior: "smooth" });
+  const bubble = el.querySelector('[data-role="bubble"]');
+  if (bubble) {
+    bubble.classList.add("ring-2", "ring-accent");
+    setTimeout(() => bubble.classList.remove("ring-2", "ring-accent"), 1200);
+  }
 }
 
 function openChat(chat) {
@@ -471,39 +523,6 @@ function attachLinkPreview(bubble, text) {
     .catch(() => {});
 }
 
-async function toggleReaction(msg, emoji) {
-  if (!state.activeChat) return;
-  const reactions = { ...(msg.reactions || {}) };
-  const list = Array.isArray(reactions[emoji]) ? [...reactions[emoji]] : [];
-  const idx = list.indexOf(state.user.id);
-  if (idx >= 0) list.splice(idx, 1);
-  else list.push(state.user.id);
-  if (list.length) reactions[emoji] = list;
-  else delete reactions[emoji];
-  await patchDoc(`chats/${state.activeChat.id}/messages`, msg.id, { reactions }).catch(() => {});
-}
-
-function renderMessageReactions(wrap, m, mine) {
-  wrap.querySelector('[data-role="reactions"]')?.remove();
-  const reactionEntries = Object.entries(m.reactions || {}).filter(([, users]) => Array.isArray(users) && users.length > 0);
-  if (!reactionEntries.length) return;
-  const bar = document.createElement("div");
-  bar.dataset.role = "reactions";
-  bar.className = `flex flex-wrap gap-1 mt-1 ${mine ? "justify-end" : "justify-start"}`;
-  for (const [emoji, users] of reactionEntries) {
-    const mineReacted = users.includes(state.user.id);
-    const pill = document.createElement("button");
-    pill.type = "button";
-    pill.className = `px-1.5 py-0.5 rounded-full text-[11px] bg-surface border active:scale-95 transition ${
-      mineReacted ? "border-accent text-white" : "border-borderline text-subtle hover:border-subtle/50"
-    }`;
-    pill.textContent = `${emoji} ${users.length}`;
-    pill.onclick = () => toggleReaction(m, emoji);
-    bar.appendChild(pill);
-  }
-  wrap.appendChild(bar);
-}
-
 function attachSwipeReply(row, wrap, m) {
   let startX = 0;
   let startY = 0;
@@ -581,29 +600,41 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
   attachSwipeReply(row, wrap, m);
 
   const actions = document.createElement("div");
-  actions.className = `opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto flex items-center gap-0.5 absolute -top-3.5 ${
+  actions.className = `opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto flex items-center gap-1 absolute -top-3.5 ${
     mine ? "right-2" : "left-2"
-  } z-10 bg-elevated border border-borderline rounded-full px-1.5 py-0.5 shadow-lg transition-opacity duration-150`;
+  } z-10 bg-elevated border border-borderline rounded-full px-2 py-0.5 shadow-lg transition-opacity duration-150`;
 
-  for (const emoji of QUICK_EMOJIS) {
-    const eb = document.createElement("button");
-    eb.type = "button";
-    eb.className = "px-1 py-0.5 text-xs hover:scale-125 active:scale-95 transition";
-    eb.textContent = emoji;
-    eb.onclick = () => toggleReaction(m, emoji);
-    actions.appendChild(eb);
-  }
   const rb = document.createElement("button");
   rb.type = "button";
   rb.title = "Reply";
-  rb.className = "px-1.5 py-0.5 text-[11px] text-subtle hover:text-white transition border-l border-borderline ml-0.5";
-  rb.textContent = "↩";
+  rb.className = "px-1 py-0.5 text-[11px] text-subtle hover:text-white transition";
+  rb.textContent = "Reply";
   rb.onclick = () => setReply(m);
   actions.appendChild(rb);
+
+  if (mine && !m._optimistic) {
+    if (m.type === "text") {
+      const eb = document.createElement("button");
+      eb.type = "button";
+      eb.title = "Edit";
+      eb.className = "px-1 py-0.5 text-[11px] text-subtle hover:text-white transition border-l border-borderline pl-1.5";
+      eb.textContent = "Edit";
+      eb.onclick = () => startEditMessage(m);
+      actions.appendChild(eb);
+    }
+    const db = document.createElement("button");
+    db.type = "button";
+    db.title = "Delete";
+    db.className = "px-1 py-0.5 text-[11px] text-subtle hover:text-accent transition border-l border-borderline pl-1.5";
+    db.textContent = "Delete";
+    db.onclick = () => deleteMessageById(m);
+    actions.appendChild(db);
+  }
   wrap.appendChild(actions);
 
   const bubble = document.createElement("div");
-  bubble.className = `rounded-2xl px-3.5 py-2 space-y-1.5 ${
+  bubble.dataset.role = "bubble";
+  bubble.className = `rounded-2xl px-3.5 py-2 space-y-1.5 transition-shadow duration-300 ${
     mine
       ? `bg-[#1E1610] border border-[#3A2516] text-white ${isGrouped ? "rounded-tr-md" : "rounded-br-sm"}`
       : `bg-elevated border border-borderline text-white ${isGrouped ? "rounded-tl-md" : "rounded-bl-sm"}`
@@ -611,8 +642,12 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
 
   if (m.replyTo) {
     const rq = document.createElement("div");
-    rq.className = "border-l-2 border-accent pl-2 py-0.5 text-xs text-subtle";
+    rq.className = "border-l-2 border-accent pl-2 py-0.5 text-xs text-subtle cursor-pointer hover:opacity-80 transition";
     rq.innerHTML = `<span class="font-medium text-accent">@${escapeHtml(m.replyTo.senderUsername || "user")}</span> <span class="truncate block">${escapeHtml(m.replyTo.text || "")}</span>`;
+    rq.onclick = (e) => {
+      e.stopPropagation();
+      scrollToMessage(m.replyTo.id);
+    };
     bubble.appendChild(rq);
   }
 
@@ -686,6 +721,7 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
 
   if (m.text) {
     const p = document.createElement("p");
+    p.dataset.role = "msg-text";
     p.className = "msg-text whitespace-pre-wrap";
     renderTextWithLinks(p, m.text);
     bubble.appendChild(p);
@@ -702,39 +738,23 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
     footer.appendChild(hoverTime);
   }
 
-  if (m.text) {
-    const ttsBtn = document.createElement("button");
-    ttsBtn.type = "button";
-    ttsBtn.title = "Listen (TTS)";
-    ttsBtn.className = "opacity-0 group-hover:opacity-80 hover:!opacity-100 transition";
-    ttsBtn.innerHTML = `<svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07"/></svg>`;
-    ttsBtn.onclick = async () => {
-      ttsBtn.classList.add("animate-pulse");
-      try {
-        const url = await synthesizeSpeech(m.text);
-        new Audio(url).play();
-      } catch {
-        ttsBtn.classList.add("text-accent");
-      } finally {
-        ttsBtn.classList.remove("animate-pulse");
-      }
-    };
-    footer.appendChild(ttsBtn);
-  }
+  const editedTag = document.createElement("span");
+  editedTag.dataset.role = "edited-tag";
+  editedTag.className = m.edited ? "text-muted" : "hidden";
+  editedTag.textContent = "edited";
+  footer.appendChild(editedTag);
 
   if (mine) {
     const isRead = !m._optimistic && peerReadAt >= (m.created_at || 0);
-    const tick = document.createElement("span");
-    tick.dataset.role = "read-tick";
-    tick.className = isRead ? "text-accent font-semibold transition-colors duration-150" : "text-muted transition-colors duration-150";
-    tick.title = m._optimistic ? "Sending" : isRead ? "Read" : "Sent";
-    tick.textContent = m._optimistic ? "•••" : isRead ? "✓✓" : "✓";
-    footer.appendChild(tick);
+    const readLabel = document.createElement("span");
+    readLabel.dataset.role = "read-label";
+    readLabel.className = "text-subtle transition-opacity duration-150";
+    readLabel.textContent = m._optimistic ? "sending..." : isRead ? "read" : "";
+    footer.appendChild(readLabel);
   }
 
   if (footer.children.length) bubble.appendChild(footer);
   wrap.appendChild(bubble);
-  renderMessageReactions(wrap, m, mine);
   row.appendChild(wrap);
   return row;
 }
@@ -852,6 +872,11 @@ function renderMessages() {
   const firstExisting = inner.querySelector("[data-msg-id]");
   const prependFrag = reason === "PREPEND_OLDER" ? document.createDocumentFragment() : null;
 
+  const activeIds = new Set(messages.map((m) => m.id));
+  for (const node of inner.querySelectorAll("[data-msg-id]")) {
+    if (!activeIds.has(node.dataset.msgId)) node.remove();
+  }
+
   messages.forEach((m, i) => {
     const prev = i > 0 ? messages[i - 1] : null;
     const isGrouped = Boolean(prev && prev.senderId === m.senderId && msgTime(m) - msgTime(prev) <= GROUP_WINDOW_MS);
@@ -869,15 +894,20 @@ function renderMessages() {
 
     if (existing) {
       if (!m._optimistic) existing.classList.remove("opacity-75");
-      const wrap = existing.querySelector('[data-role="wrap"]');
-      if (wrap) renderMessageReactions(wrap, m, mine);
+      if (m.text !== undefined) {
+        const p = existing.querySelector('[data-role="msg-text"]');
+        if (p && p.textContent !== m.text) {
+          p.innerHTML = "";
+          renderTextWithLinks(p, m.text);
+        }
+      }
+      const ed = existing.querySelector('[data-role="edited-tag"]');
+      if (ed) ed.className = m.edited ? "text-muted" : "hidden";
       if (mine) {
-        const tick = existing.querySelector('[data-role="read-tick"]');
-        if (tick) {
+        const lbl = existing.querySelector('[data-role="read-label"]');
+        if (lbl) {
           const isRead = !m._optimistic && peerReadAt >= (m.created_at || 0);
-          tick.className = isRead ? "text-accent font-semibold transition-colors duration-150" : "text-muted transition-colors duration-150";
-          tick.title = m._optimistic ? "Sending" : isRead ? "Read" : "Sent";
-          tick.textContent = m._optimistic ? "•••" : isRead ? "✓✓" : "✓";
+          lbl.textContent = m._optimistic ? "sending..." : isRead ? "read" : "";
         }
       }
       state.renderedIds.add(m.id);
@@ -1086,6 +1116,28 @@ $("message-form").onsubmit = async (e) => {
   if (!text || !state.activeChat) return;
   const st = $("composer-status");
   const chatId = state.activeChat.id;
+
+  if (state.editingMsg) {
+    const target = state.editingMsg;
+    clearReply();
+    msgInput.value = "";
+    resizeTextarea();
+    updateSendButton();
+    msgInput.focus();
+    clearTyping(chatId);
+    try {
+      await patchDoc(`chats/${chatId}/messages`, target.id, { text, edited: true });
+      const all = normalizeMessages(state.olderMessages, state.latestMessages);
+      if (all[all.length - 1]?.id === target.id) {
+        await patchDoc("chats", chatId, { lastMessage: text }).catch(() => {});
+      }
+    } catch (err) {
+      st.textContent = `Edit failed: ${err.message}`;
+      st.classList.remove("hidden");
+    }
+    return;
+  }
+
   const replySnapshot = state.replyTo ? { ...state.replyTo } : null;
   const tempId = `opt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -1124,11 +1176,8 @@ $("message-form").onsubmit = async (e) => {
       optEl.classList.remove("opacity-75");
       state.renderedIds.add(saved.id);
       if (state.lastBottomMsgId === tempId) state.lastBottomMsgId = saved.id;
-      const tick = optEl.querySelector('[data-role="read-tick"]');
-      if (tick) {
-        tick.textContent = "✓";
-        tick.title = "Sent";
-      }
+      const lbl = optEl.querySelector('[data-role="read-label"]');
+      if (lbl) lbl.textContent = "";
     }
   } catch (err) {
     state.optimisticMessages = state.optimisticMessages.filter((m) => m.id !== tempId);

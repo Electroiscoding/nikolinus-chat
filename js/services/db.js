@@ -22,6 +22,12 @@ export async function patchDoc(collection, id, data) {
   });
 }
 
+export async function deleteDoc(collection, id) {
+  return apiJson(`${getEndpoints().db}/doc/${collection}/${id}`, {
+    method: "DELETE",
+  });
+}
+
 export async function getDoc(collection, id) {
   const res = await apiFetch(`${getEndpoints().db}/doc/${collection}/${id}`);
   if (res.status === 404) return null;
