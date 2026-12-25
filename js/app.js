@@ -1,4 +1,5 @@
 import { getMe, signIn, signOut, signUp } from "./services/auth.js";
+import { decryptMessagePayload, encryptMessagePayload, ensureIdentityKeypair } from "./services/crypto.js";
 import { addDoc, deleteDoc, getDoc, patchDoc, presenceClear, presenceSet, presenceWatch, putDoc, queryDocs, watchQuery } from "./services/db.js";
 import { getSession } from "./services/http.js";
 import { extractMediaInfo, getMediaStreamUrl, transcribeAudio } from "./services/media.js";
@@ -39,6 +40,8 @@ const state = {
   renderedIds: new Set(),
   replyTo: null,
   editingMsg: null,
+  peerPubKey: null,
+  decryptedCache: new Map(),
   linkPreviewCache: new Map(),
 };
 
@@ -133,6 +136,14 @@ function enterWorkspace() {
   if (av) av.textContent = (state.profile.displayName || state.profile.username || "?")[0].toUpperCase();
   startOnlinePresence();
   startChatsWatcher();
+  ensureIdentityKeypair()
+    .then(({ pubSpki }) => {
+      if (state.profile && state.profile.e2eePub !== pubSpki) {
+        state.profile.e2eePub = pubSpki;
+        patchDoc("profiles", state.user.id, { e2eePub: pubSpki }).catch(() => {});
+      }
+    })
+    .catch(() => {});
 }
 
 function peerIdOf(chat) {
@@ -170,7 +181,7 @@ function updatePeerHeader() {
   dot.classList.remove("hidden");
   dot.className = `w-1.5 h-1.5 rounded-full shrink-0 ${online ? "bg-accent" : "bg-[#404040]"}`;
   $("peer-name").textContent = peer.displayName || peer.username;
-  $("peer-handle").textContent = `@${peer.username}`;
+  $("peer-handle").textContent = `@${peer.username}${state.peerPubKey ? " · E2EE" : ""}`;
 }
 
 function startChatsWatcher() {
@@ -373,10 +384,21 @@ function openChat(chat) {
   state.scrollReason = "CHAT_OPEN";
   state.lastBottomMsgId = null;
   state.renderedIds = new Set();
+  state.peerPubKey = null;
   $("new-msg-wrap").classList.add("hidden");
   clearReply();
   markChatRead(chat);
   if (state.chats.length) renderChatList(state.chats);
+
+  getDoc("profiles", peerIdOf(chat))
+    .then((p) => {
+      if (state.activeChat?.id === chat.id && p?.e2eePub) {
+        state.peerPubKey = p.e2eePub;
+        updatePeerHeader();
+        decryptBatch([...state.olderMessages, ...state.latestMessages]);
+      }
+    })
+    .catch(() => {});
 
   $("sidebar-pane").classList.add("hidden", "md:flex");
   $("thread-pane").classList.remove("hidden");
@@ -427,6 +449,7 @@ function openChat(chat) {
       markChatRead(state.activeChat);
       state.scrollReason = firstLoad ? "CHAT_OPEN" : "NEW_MESSAGE";
       renderMessages();
+      decryptBatch(docs);
     }
   );
 }
@@ -451,6 +474,7 @@ async function loadOlderMessages() {
       state.olderMessages = [...older, ...state.olderMessages];
       state.scrollReason = "PREPEND_OLDER";
       renderMessages();
+      decryptBatch(older);
     } else {
       $("top-sentinel")?.remove();
     }
@@ -767,11 +791,41 @@ function buildMessageRow(m, isFirst, isGrouped, peerReadAt, animate) {
 
 const msgTime = (m) => new Date(m.created_at ?? m.createdAt ?? 0).getTime();
 
+async function decryptBatch(msgs) {
+  if (!state.activeChat) return;
+  const chatId = state.activeChat.id;
+  let changed = false;
+  for (const m of msgs) {
+    if (!m?.e2ee) continue;
+    const cacheKey = `${m.id}:${m.e2ee.ct}`;
+    if (state.decryptedCache.has(cacheKey)) continue;
+    const isMine = m.senderId === state.user.id;
+    try {
+      const plain = await decryptMessagePayload(m.e2ee, state.peerPubKey, chatId, isMine);
+      state.decryptedCache.set(cacheKey, plain);
+      changed = true;
+    } catch {
+      state.decryptedCache.set(cacheKey, { text: "[Encrypted message — key mismatch]" });
+      changed = true;
+    }
+  }
+  if (changed && state.activeChat?.id === chatId) {
+    state.scrollReason = "NONE";
+    renderMessages();
+  }
+}
+
+function resolveDecrypted(m) {
+  if (!m?.e2ee) return m;
+  const cached = state.decryptedCache.get(`${m.id}:${m.e2ee.ct}`);
+  if (!cached) return { ...m, text: "Decrypting..." };
+  return { ...m, text: cached.text ?? m.text, replyTo: cached.replyTo ?? m.replyTo };
+}
 function normalizeMessages(older, latest, optimistic = []) {
   const byId = new Map();
   const confirmedClientIds = new Set();
   for (const m of [...older, ...latest]) {
-    if (m?.id) byId.set(m.id, m);
+    if (m?.id) byId.set(m.id, resolveDecrypted(m));
     if (m?.clientId) confirmedClientIds.add(m.clientId);
   }
   for (const m of optimistic) {
@@ -949,6 +1003,7 @@ $("messages-box").addEventListener("scroll", () => {
 
 async function sendMessage(payload) {
   if (!state.activeChat) return;
+  const chatId = state.activeChat.id;
   const body = {
     senderId: state.user.id,
     senderUsername: state.profile.username,
@@ -958,9 +1013,20 @@ async function sendMessage(payload) {
     body.replyTo = state.replyTo;
     clearReply();
   }
-  const msg = await addDoc(`chats/${state.activeChat.id}/messages`, body);
-  await patchDoc("chats", state.activeChat.id, {
-    lastMessage: payload.text || `[${payload.type}]`,
+  let encrypted = false;
+  if (state.peerPubKey && body.text) {
+    body.e2ee = await encryptMessagePayload(
+      { text: body.text, replyTo: body.replyTo || null },
+      state.peerPubKey,
+      chatId
+    );
+    body.text = "";
+    delete body.replyTo;
+    encrypted = true;
+  }
+  const msg = await addDoc(`chats/${chatId}/messages`, body);
+  await patchDoc("chats", chatId, {
+    lastMessage: encrypted ? "🔒 Encrypted message" : (payload.text || `[${payload.type}]`),
     lastSenderId: state.user.id,
   });
   markChatRead(state.activeChat);
@@ -1137,10 +1203,19 @@ $("message-form").onsubmit = async (e) => {
     state.scrollReason = "NONE";
     renderMessages();
     try {
-      await patchDoc(`chats/${chatId}/messages`, target.id, { text, edited: true });
-      const all = normalizeMessages(state.olderMessages, state.latestMessages);
-      if (all[all.length - 1]?.id === target.id) {
-        await patchDoc("chats", chatId, { lastMessage: text }).catch(() => {});
+      if (state.peerPubKey && target.e2ee) {
+        const e2ee = await encryptMessagePayload(
+          { text, replyTo: target.replyTo || null },
+          state.peerPubKey,
+          chatId
+        );
+        await patchDoc(`chats/${chatId}/messages`, target.id, { text: "", e2ee, edited: true });
+      } else {
+        await patchDoc(`chats/${chatId}/messages`, target.id, { text, edited: true });
+        const all = normalizeMessages(state.olderMessages, state.latestMessages);
+        if (all[all.length - 1]?.id === target.id) {
+          await patchDoc("chats", chatId, { lastMessage: text }).catch(() => {});
+        }
       }
     } catch (err) {
       st.textContent = `Edit failed: ${err.message}`;
