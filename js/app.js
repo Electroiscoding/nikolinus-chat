@@ -1,5 +1,5 @@
 import { getMe, signIn, signOut, signUp } from "./services/auth.js";
-import { decryptMessagePayload, encryptMessagePayload, ensureIdentityKeypair } from "./services/crypto.js";
+import { decryptMessagePayload, encryptMessagePayload, ensureIdentityKeypair, exportWrappedIdentityKey, importWrappedIdentityKey } from "./services/crypto.js";
 import { addDoc, deleteDoc, getDoc, patchDoc, presenceClear, presenceSet, presenceWatch, putDoc, queryDocs, watchQuery } from "./services/db.js";
 import { getSession } from "./services/http.js";
 import { extractMediaInfo, getMediaStreamUrl, transcribeAudio } from "./services/media.js";
@@ -1049,9 +1049,25 @@ $("auth-form").onsubmit = async (e) => {
       const res = await signUp({ email, password, displayName });
       state.user = res.user;
       state.profile = await claimUsername(res.user.id, username, displayName);
+      const backup = await exportWrappedIdentityKey(password, res.user.id).catch(() => null);
+      if (backup) {
+        patchDoc("profiles", res.user.id, { e2eePub: backup.pubSpki, e2eeKeyBackup: backup }).catch(() => {});
+      }
       enterWorkspace();
     } else {
-      await signIn({ email, password });
+      const res = await signIn({ email, password });
+      const uid = res?.user?.id;
+      if (uid) {
+        const prof = await getDoc("profiles", uid).catch(() => null);
+        if (prof?.e2eeKeyBackup) {
+          await importWrappedIdentityKey(prof.e2eeKeyBackup, password, uid).catch(() => {});
+        } else if (prof) {
+          const backup = await exportWrappedIdentityKey(password, uid).catch(() => null);
+          if (backup) {
+            await patchDoc("profiles", uid, { e2eePub: backup.pubSpki, e2eeKeyBackup: backup }).catch(() => {});
+          }
+        }
+      }
       await loadSessionAndBoot();
     }
   } catch (err) {
