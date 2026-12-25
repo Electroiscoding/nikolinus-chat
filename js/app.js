@@ -291,12 +291,17 @@ function clearReply() {
   $("reply-preview").classList.remove("flex");
 }
 
+function latestMsgById(id, fallback) {
+  return normalizeMessages(state.olderMessages, state.latestMessages).find((m) => m.id === id) || fallback;
+}
+
 function setReply(msg) {
+  const cur = latestMsgById(msg.id, msg);
   state.editingMsg = null;
   state.replyTo = {
-    id: msg.id,
-    senderUsername: msg.senderUsername || "user",
-    text: msg.text || `[${msg.type || "attachment"}]`,
+    id: cur.id,
+    senderUsername: cur.senderUsername || "user",
+    text: cur.text || `[${cur.type || "attachment"}]`,
   };
   $("reply-author").textContent = `Replying to @${state.replyTo.senderUsername}`;
   $("reply-snippet").textContent = state.replyTo.text;
@@ -306,14 +311,15 @@ function setReply(msg) {
 }
 
 function startEditMessage(msg) {
+  const cur = latestMsgById(msg.id, msg);
   state.replyTo = null;
-  state.editingMsg = msg;
+  state.editingMsg = cur;
   $("reply-author").textContent = "Editing message";
-  $("reply-snippet").textContent = msg.text || "";
+  $("reply-snippet").textContent = cur.text || "";
   $("reply-preview").classList.remove("hidden");
   $("reply-preview").classList.add("flex");
   const input = $("message-input");
-  input.value = msg.text || "";
+  input.value = cur.text || "";
   resizeTextarea();
   updateSendButton();
   input.focus();
@@ -1125,6 +1131,11 @@ $("message-form").onsubmit = async (e) => {
     updateSendButton();
     msgInput.focus();
     clearTyping(chatId);
+    const applyLocalEdit = (list) => list.map((m) => (m.id === target.id ? { ...m, text, edited: true } : m));
+    state.olderMessages = applyLocalEdit(state.olderMessages);
+    state.latestMessages = applyLocalEdit(state.latestMessages);
+    state.scrollReason = "NONE";
+    renderMessages();
     try {
       await patchDoc(`chats/${chatId}/messages`, target.id, { text, edited: true });
       const all = normalizeMessages(state.olderMessages, state.latestMessages);
